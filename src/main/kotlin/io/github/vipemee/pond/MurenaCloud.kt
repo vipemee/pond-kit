@@ -1,0 +1,159 @@
+package io.github.vipemee.pond
+
+import okhttp3.Credentials
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLDecoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * [Cloud] over WebDAV and the sharing API of Murena Workspace / Nextcloud. Every request goes through
+ * [Confinement]; redirects are not followed, so a request never leaves the server it was built for.
+ */
+class MurenaCloud(
+    server: String,
+    private val login: String,
+    appPassword: String,
+    private val guard: Confinement,
+    timeoutMs: Long,
+    private val userAgent: String,
+) : Cloud {
+    private val base: HttpUrl = LoginFlow.normalizeServerUrl(server).toHttpUrl()
+    private val auth = Credentials.basic(login, appPassword, Charsets.UTF_8)
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private fun url(path: String): HttpUrl {
+        guard.check(path)
+        val b = base.newBuilder().addPathSegments("remote.php/dav/files").addPathSegment(login)
+        path.trim('/').split('/').forEach { b.addPathSegment(it) }
+        return b.build()
+    }
+
+    private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", auth).header("User-Agent", userAgent)
+
+    private fun <T> call(r: Request.Builder, read: (Response) -> T): T = http.newCall(r.build()).execute().use { resp ->
+        if (resp.code == 401 || resp.code == 403) throw Cloud.Denied("HTTP ${resp.code}")
+        read(resp)
+    }
+
+    private fun fail(what: String, resp: Response): Nothing = throw IOException("$what: HTTP ${resp.code}")
+
+    override fun list(path: String): List<Cloud.Entry> {
+        val folder = url(path)
+        return call(request(folder).method("PROPFIND", null).header("Depth", "1")) { resp ->
+            when (resp.code) {
+                404 -> emptyList()
+                207 -> parseList(resp.body!!.string(), folder.pathSegments.size)
+                else -> fail("list", resp)
+            }
+        }
+    }
+
+    override fun get(path: String): ByteArray = call(request(url(path)).get()) { resp ->
+        when (resp.code) {
+            200 -> resp.body!!.bytes()
+            404 -> throw Cloud.NotFound("not found")
+            else -> fail("get", resp)
+        }
+    }
+
+    override fun put(path: String, data: ByteArray) = call(request(url(path)).put(data.toRequestBody())) { resp ->
+        if (resp.code == 404 || resp.code == 409) throw Cloud.NotFound("no such folder")
+        if (!resp.isSuccessful) fail("put", resp)
+    }
+
+    override fun mkdir(path: String) = call(request(url(path)).method("MKCOL", null)) { resp ->
+        if (resp.code != 201 && resp.code != 405) fail("mkdir", resp)
+    }
+
+    override fun delete(path: String) = call(request(url(path)).delete()) { resp ->
+        if (!resp.isSuccessful && resp.code != 404) fail("delete", resp)
+    }
+
+    private fun sharing(suffix: String = ""): HttpUrl.Builder =
+        base.newBuilder().addPathSegments("ocs/v2.php/apps/files_sharing/api/v1/shares$suffix").addQueryParameter("format", "json")
+
+    private fun ocs(r: Request.Builder, what: String): JSONObject = call(r.header("OCS-APIRequest", "true")) { resp ->
+        val root = runCatching { JSONObject(resp.body!!.string()).getJSONObject("ocs") }.getOrNull() ?: fail(what, resp)
+        val meta = root.getJSONObject("meta")
+        if (!resp.isSuccessful || meta.optString("status") == "failure") {
+            throw IOException("$what: ${meta.optString("message", "HTTP ${resp.code}")}")
+        }
+        root
+    }
+
+    override fun resolve(typed: String): String? {
+        val q = typed.trim()
+        val url = base.newBuilder().addPathSegments("ocs/v2.php/core/autocomplete/get")
+            .addQueryParameter("format", "json").addQueryParameter("search", q)
+            .addQueryParameter("itemType", "file").addQueryParameter("shareTypes[]", "0")
+            .addQueryParameter("limit", "8").build()
+        val data = call(request(url).header("OCS-APIRequest", "true").get()) { resp ->
+            if (!resp.isSuccessful) fail("account search", resp)
+            JSONObject(resp.body!!.string()).getJSONObject("ocs").getJSONArray("data")
+        }
+        return (0 until data.length()).map { data.getJSONObject(it) }
+            .filter { s -> s.optString("source") == "users" }
+            .filter { s -> listOf("id", "label", "shareWithDisplayNameUnique").any { s.optString(it).trim().equals(q, ignoreCase = true) } }
+            .map { it.getString("id") }.distinct().singleOrNull()
+    }
+
+    override fun share(path: String, account: String, note: String): Long {
+        guard.checkShare(path)
+        val form = FormBody.Builder()
+            .add("path", "/" + path.trim('/'))
+            .add("shareType", "0") // one account, never a public link
+            .add("shareWith", account.trim())
+            .add("permissions", "15")
+            .add("note", note)
+            .build()
+        return ocs(request(sharing().build()).post(form), "share").getJSONObject("data").getLong("id")
+    }
+
+    override fun unshare(shareId: Long) {
+        ocs(request(sharing("/$shareId").build()).delete(), "unshare")
+    }
+
+    override fun received(): List<Cloud.Received> {
+        val data = ocs(request(sharing().addQueryParameter("shared_with_me", "true").build()).get(), "shares")
+            .getJSONArray("data")
+        // The server lists every share of the account: all but the app's own are dropped here, unlogged.
+        return (0 until data.length()).map { data.getJSONObject(it) }
+            .filter { guard.isGroupFolder(it.optString("path")) }
+            .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note")) }
+    }
+
+    companion object {
+        private val RESPONSE = Regex("(?is)<(?:\\w+:)?response>(.*?)</(?:\\w+:)?response>")
+        private val HREF = Regex("(?is)<(?:\\w+:)?href>([^<]+)</(?:\\w+:)?href>")
+        private val ETAG = Regex("(?is)<(?:\\w+:)?getetag>([^<]+)</(?:\\w+:)?getetag>")
+        private val COLLECTION = Regex("(?i)<(?:\\w+:)?collection\\s*/?>")
+
+        /** Children in a PROPFIND answer; [depth] is the number of path segments of the folder asked. */
+        fun parseList(xml: String, depth: Int): List<Cloud.Entry> = RESPONSE.findAll(xml).mapNotNull { m ->
+            val block = m.groupValues[1]
+            val href = HREF.find(block)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val path = if ("://" in href) "/" + href.substringAfter("://").substringAfter('/') else href
+            val segs = path.trim('/').split('/')
+            if (segs.size <= depth) return@mapNotNull null // the folder itself
+            Cloud.Entry(
+                name = URLDecoder.decode(segs.last().replace("+", "%2B"), "UTF-8"),
+                tag = ETAG.find(block)?.groupValues?.get(1)?.replace("&quot;", "")?.trim('"', ' ') ?: "",
+                isFolder = COLLECTION.containsMatchIn(block),
+            )
+        }.toList()
+    }
+}

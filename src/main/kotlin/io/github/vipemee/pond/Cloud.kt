@@ -1,0 +1,76 @@
+package io.github.vipemee.pond
+
+import java.io.IOException
+
+/**
+ * The part of a Nextcloud account an app may use. Paths are relative to the account's files
+ * ("FrogTick/<groupId>/config.bin", or "<mount>/config.bin" for a folder shared by someone else).
+ */
+interface Cloud {
+    /** Direct children of [path]; empty when it does not exist. */
+    fun list(path: String): List<Entry>
+    /** Throws [NotFound]. */
+    fun get(path: String): ByteArray
+    fun put(path: String, data: ByteArray)
+    /** No error when it already exists. */
+    fun mkdir(path: String)
+    /** Recursive; no error when absent. */
+    fun delete(path: String)
+    /**
+     * The account id matching [typed] exactly (id, e-mail or full display name), or null. Nothing
+     * approximate: "bob" must never resolve to "bobby".
+     */
+    fun resolve(typed: String): String?
+    /** Shares one of the app's own folders with exactly that account. Returns the share id. */
+    fun share(path: String, account: String, note: String): Long
+    fun unshare(shareId: Long)
+    /** Folders of this app shared with this account by others. Other shares are never returned. */
+    fun received(): List<Received>
+
+    class Entry(val name: String, val tag: String, val isFolder: Boolean)
+
+    /** [path] is the owner's path, [mount] where it appears here, [owner] as reported by the server. */
+    class Received(val path: String, val mount: String, val owner: String, val note: String)
+
+    class NotFound(message: String) : IOException(message)
+    class Denied(message: String) : IOException(message)
+}
+
+/**
+ * Folder confinement. A Nextcloud app password opens the whole account and cannot be limited to a
+ * folder, so the app limits itself: only its own root folder, and the exact mount paths recorded for
+ * the groups it joined (HopMap's earlier guard accepted any 32-hex folder name).
+ */
+class Confinement(private val root: String, private val mounts: () -> Collection<String>) {
+    init {
+        require(root.isNotEmpty() && '/' !in root)
+    }
+
+    private fun segments(path: String): List<String> {
+        val segs = path.trim('/').split('/')
+        if (segs.any { it.isEmpty() || it == "." || it == ".." || '\\' in it || it.any { c -> c.code < 32 } }) refuse(path)
+        return segs
+    }
+
+    private fun refuse(path: String): Nothing = throw SecurityException("refused: outside the app's folders ($path)")
+
+    fun check(path: String) {
+        val segs = segments(path)
+        if (segs.first() == root) return
+        val inMount = mounts().any { m ->
+            val ms = m.trim('/').split('/')
+            ms.all { it.isNotEmpty() } && segs.size >= ms.size && segs.subList(0, ms.size) == ms
+        }
+        if (!inMount) refuse(path)
+    }
+
+    /** Only folders below the app's own root can be shared, never the root itself. */
+    fun checkShare(path: String) {
+        val segs = segments(path)
+        if (segs.size < 2 || segs.first() != root) refuse(path)
+    }
+
+    /** True for an owner path the app is interested in: "/<root>/<32-hex group id>". */
+    fun isGroupFolder(ownerPath: String): Boolean =
+        Regex("/?" + Regex.escape(root) + "/[0-9a-f]{32}/?").matches(ownerPath)
+}
