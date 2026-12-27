@@ -4,6 +4,7 @@ import okhttp3.Credentials
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -120,6 +121,44 @@ class MurenaCloud(
         if (!resp.isSuccessful) fail("put", resp)
     }
 
+    override fun get(path: String, maxBytes: Int): ByteArray = call(request(url(path)).get()) { resp ->
+        when (resp.code) {
+            200 -> resp.body!!.source().let {
+                if (it.request(maxBytes + 1L)) throw Cloud.TooLarge()
+                it.readByteArray()
+            }
+            404 -> throw Cloud.NotFound("not found")
+            else -> fail("get", resp)
+        }
+    }
+
+    override fun putIf(path: String, data: ByteArray, tag: String?): String? {
+        val request = request(url(path)).put(data.toRequestBody())
+        if (tag == null) request.header("If-None-Match", "*") else request.header("If-Match", "\"$tag\"")
+        return call(request) { resp ->
+            if (resp.code == 412) throw Cloud.Changed()
+            if (resp.code == 404 || resp.code == 409) throw Cloud.NotFound("no such folder")
+            if (!resp.isSuccessful) fail("put", resp)
+            (resp.header("OC-ETag") ?: resp.header("ETag"))?.trim('"', ' ')?.ifEmpty { null }
+        }
+    }
+
+    override fun checkOwn(path: String) {
+        val segs = path.trim('/').split('/')
+        for (n in 1..segs.size) {
+            val body = OWNER.toRequestBody("application/xml".toMediaType())
+            val there = call(request(url(segs.take(n).joinToString("/"))).method("PROPFIND", body).header("Depth", "0")) { resp ->
+                if (resp.code == 404) return@call false
+                if (resp.code != 207) fail("owner", resp)
+                val xml = resp.body!!.string()
+                val owner = OWNER_ID.find(xml)?.groupValues?.get(1)?.trim()
+                if (!owner.equals(escaped(userId() ?: login), ignoreCase = true) || SHARED in xml) throw Cloud.NotOwn()
+                true
+            }
+            if (!there) return
+        }
+    }
+
     override fun mkdir(path: String) = call(request(url(path)).method("MKCOL", null)) { resp ->
         if (resp.code != 201 && resp.code != 405) fail("mkdir", resp)
     }
@@ -194,6 +233,14 @@ class MurenaCloud(
 
     companion object {
         private val ROUTINE = setOf("GET", "PROPFIND")
+
+        private const val OWNER =
+            """<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:owner-id/><oc:share-types/></d:prop></d:propfind>"""
+        private val OWNER_ID = Regex("(?is)<(?:\\w+:)?owner-id>([^<]+)</")
+        /** With any content; the element alone is there, empty, for a folder that is not shared. */
+        private val SHARED = Regex("(?i)<(?:\\w+:)?share-type>")
+
+        private fun escaped(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
         /** The id comes from the server and goes in an address: it must stay one plain part of it. */
         internal fun isUserId(id: String) =

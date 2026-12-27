@@ -23,6 +23,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import io.github.vipemee.pond.Cloud
 import io.github.vipemee.pond.R
 import io.github.vipemee.pond.pond
 
@@ -30,6 +31,10 @@ fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** The name of the app, as on its icon. */
 val Context.appName: String get() = applicationInfo.loadLabel(packageManager).toString()
+
+/** Why something failed, for a message on the screen. */
+internal fun Context.reason(e: Throwable): String =
+    pond.host.explain(e) ?: (e as? Cloud.Refused)?.detail?.ifEmpty { null } ?: e.message ?: e.javaClass.simpleName
 
 fun Context.color(id: Int) = ContextCompat.getColor(this, id)
 
@@ -94,13 +99,13 @@ class Page(val activity: AppCompatActivity, title: String, back: Boolean, val bo
     }
 
     private fun sync(done: () -> Unit) {
-        if (activity.pond.ready && activity.pond.views.isEmpty()) {
+        if (activity.pond.nothingToSync) {
             toast(activity.getString(R.string.pond_pull_no_group))
             return done()
         }
         val pull = pulls
         activity.pond.sync { error ->
-            if (error != null && pull == pulls) toast(activity.getString(R.string.pond_sync_failed, error.message ?: error.javaClass.simpleName))
+            if (error != null && pull == pulls) toast(activity.getString(R.string.pond_sync_failed, activity.reason(error)))
             done()
         }
     }

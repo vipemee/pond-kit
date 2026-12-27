@@ -29,6 +29,21 @@ interface Cloud {
     /** Throws [NotFound]. */
     fun get(path: String): ByteArray
     fun put(path: String, data: ByteArray)
+
+    /** The same, refusing more than [maxBytes] with [TooLarge]: a wrong file must not fill the memory. */
+    fun get(path: String, maxBytes: Int): ByteArray = get(path).also { if (it.size > maxBytes) throw TooLarge() }
+
+    /**
+     * Replaces the version [tag] (as [list] gives it) and no other; null: only if there is no such file yet.
+     * Throws [Changed] otherwise. Returns the new tag, or null when the server does not tell.
+     */
+    fun putIf(path: String, data: ByteArray, tag: String?): String? = throw UnsupportedOperationException()
+
+    /**
+     * Throws [NotOwn] when [path] or a folder above it belongs to another account or is shared with anyone:
+     * someone may have shared a folder named like the app's. What does not exist yet is fine.
+     */
+    fun checkOwn(path: String): Unit = throw UnsupportedOperationException()
     /** No error when it already exists. */
     fun mkdir(path: String)
     /** Recursive; no error when absent. */
@@ -51,6 +66,9 @@ interface Cloud {
 
     class NotFound(message: String) : IOException(message)
     class Denied(message: String) : IOException(message)
+    class Changed : IOException("changed meanwhile")
+    class TooLarge : IOException("file too large")
+    class NotOwn : IOException("the folder is shared, or belongs to another account")
     /** [detail] is the server's own sentence: for the user, never for a log (it may name an account). */
     class Refused(message: String, val detail: String) : IOException(message)
 }
@@ -83,10 +101,10 @@ class Confinement(private val root: String, private val mounts: () -> Collection
         if (!inMount) refuse(path)
     }
 
-    /** Only folders below the app's own root can be shared, never the root itself. */
+    /** Only a group's folder can be shared: never the root itself, nor anything else the app keeps in it. */
     fun checkShare(path: String) {
         val segs = segments(path)
-        if (segs.size < 2 || segs.first() != root) refuse(path)
+        if (segs.size != 2 || segs.first() != root || groupIdOf(segs[1]) != segs[1]) refuse(path)
     }
 
     /**

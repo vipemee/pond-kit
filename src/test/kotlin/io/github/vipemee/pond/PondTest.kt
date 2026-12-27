@@ -495,6 +495,44 @@ class PondTest {
         says(again, carol, id)
     }
 
+    @Test fun theAppsOwnFilesAreSyncedWithoutAGroup() {
+        val seen = ArrayList<String>()
+        fun host(own: Boolean) = object : PondHost() {
+            val inner = TestHost(server).apply { id = "Ann" }
+            override val rootFolder get() = inner.rootFolder
+            override val linkScheme get() = inner.linkScheme
+            override val userAgent get() = inner.userAgent
+            override val storage get() = inner.storage
+            override val httpTimeoutMs get() = inner.httpTimeoutMs
+            override val loginPollMs get() = inner.loginPollMs
+            override val loginAttempts get() = inner.loginAttempts
+            override val syncsWithoutGroup get() = own
+            override fun connect(account: LoginFlow.Account, guard: Confinement) = inner.connect(account, guard)
+            override fun syncWork() = object : SyncWork {
+                override fun exchange(session: Pond.Session, group: GroupState) { seen.add("group") }
+                override fun own(session: Pond.Session) {
+                    seen.add("own " + session.accountKey)
+                    if (seen.size == 1) throw IOException("full")
+                }
+                override fun merge() { seen.add("merged") }
+            }
+        }
+        val none = Pond(host(own = false)).also { it.signedIn(account("ann@example.org")) }
+        assertNull(none.syncNow())
+        assertTrue(none.nothingToSync && seen.isEmpty())
+        val some = Pond(host(own = true)).also { it.signedIn(account("ann@example.org")) }
+        assertEquals("full", some.syncNow()?.message)
+        assertNull(some.syncNow())
+        some.now { create("Family") }
+        assertNull(some.syncNow())
+        val own = "own https://127.0.0.1:1 ann"
+        assertEquals(listOf(own, "merged", own, "merged", "group", own, "merged"), seen)
+        some.signOut()
+        val before = seen.size
+        assertNull(some.syncNow())
+        assertEquals(before, seen.size)
+    }
+
     @Test fun signingOutStopsEverythingAtOnce() {
         val (alice, _, id) = together()
         val messages = alice.messages(id)!!
