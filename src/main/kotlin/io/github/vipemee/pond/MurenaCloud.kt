@@ -25,10 +25,12 @@ class MurenaCloud(
     /** Read at each request: it is a user setting. */
     private val timeoutMs: () -> Long,
     private val userAgent: String,
+    /** Its interceptors are kept: an app may count its requests. */
+    http: OkHttpClient = OkHttpClient(),
 ) : Cloud {
     private val base: HttpUrl = LoginFlow.normalizeServerUrl(server).toHttpUrl()
     private val auth = Credentials.basic(login, appPassword, Charsets.UTF_8)
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+    private val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     /** Shares the connections of [client]. */
     private fun http(): OkHttpClient = timeoutMs().let {

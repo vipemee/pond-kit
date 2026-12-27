@@ -49,4 +49,18 @@
     <string name="pond_number_changed">Numéro de sécurité changé : %1$s. Comparez-le de nouveau avant de faire confiance à ce membre.</string>
     <string name="pond_numbers_match">Les nombres sont identiques</string>
     <string name="pond_close">Fermer</string>
+    <string name="pond_sign_up">Créer un compte</string>
+    <string name="pond_sign_up_title">Créez votre compte sur %1$s</string>
+    <string name="pond_sign_up_hint">Créez votre compte, puis touchez le bouton ci-dessus.</string>
+    <string name="pond_sign_up_done">Compte créé, se connecter</string>
+    <string name="pond_login_loading">Chargement de la page…</string>
+    <string name="pond_login_hint">Connectez-vous, puis autorisez l’accès.</string>
+    <string name="pond_animal_frog">Grenouille</string>
+    <string name="pond_animal_toad">Crapaud</string>
+    <string name="pond_animal_tadpole">Têtard</string>
+    <string name="pond_animal_tree_frog">Rainette</string>
+    <string name="pond_animal_red_frog">Grenouille rouge</string>
+    <string name="pond_animal_teal_toad">Crapaud turquoise</string>
+    <string name="pond_animal_pink_tadpole">Têtard rose</string>
+    <string name="pond_animal_slate_tree_frog">Rainette ardoise</string>
 </resources>

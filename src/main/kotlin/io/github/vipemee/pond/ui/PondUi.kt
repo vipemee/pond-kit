@@ -111,7 +111,7 @@ fun Context.card(title: CharSequence, subtitle: CharSequence? = null, start: Vie
 
 fun Context.animal(index: Int) = ImageView(this).apply {
     setImageBitmap(AnimalStyles.bitmap(index, resources.displayMetrics.density * 0.9f))
-    contentDescription = AnimalStyles.style(index).name
+    contentDescription = getString(AnimalStyles.style(index).nameRes)
 }
 
 fun Context.input(hint: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) =

@@ -49,4 +49,18 @@
     <string name="pond_number_changed">Safety number changed: %1$s. Compare it again before trusting this member.</string>
     <string name="pond_numbers_match">The numbers match</string>
     <string name="pond_close">Close</string>
+    <string name="pond_sign_up">Create an account</string>
+    <string name="pond_sign_up_title">Create your account on %1$s</string>
+    <string name="pond_sign_up_hint">Create your account, then tap the button above.</string>
+    <string name="pond_sign_up_done">Account created, sign in</string>
+    <string name="pond_login_loading">Loading the page…</string>
+    <string name="pond_login_hint">Sign in, then approve the access.</string>
+    <string name="pond_animal_frog">Frog</string>
+    <string name="pond_animal_toad">Toad</string>
+    <string name="pond_animal_tadpole">Tadpole</string>
+    <string name="pond_animal_tree_frog">Tree frog</string>
+    <string name="pond_animal_red_frog">Red frog</string>
+    <string name="pond_animal_teal_toad">Teal toad</string>
+    <string name="pond_animal_pink_tadpole">Pink tadpole</string>
+    <string name="pond_animal_slate_tree_frog">Slate tree frog</string>
 </resources>

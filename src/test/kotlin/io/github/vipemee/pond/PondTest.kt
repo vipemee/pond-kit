@@ -6,6 +6,7 @@ import android.content.DialogInterface
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -236,6 +237,22 @@ class PondTest {
         assertTrue(Robolectric.buildActivity(LoginActivity::class.java, intent).setup().get().isFinishing)
         val https = android.content.Intent(app, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_SERVER, "https://127.0.0.1:1")
         assertTrue("Sign in to 127.0.0.1" in texts(Robolectric.buildActivity(LoginActivity::class.java, https).setup().get().window.decorView))
+    }
+
+    @Test fun anAccountIsCreatedInTheSameWindow() {
+        LoginActivity.ask(Robolectric.buildActivity(GroupsActivity::class.java).setup().get())
+        dialog().getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val asked = shadowOf(app).nextStartedActivity
+        assertEquals("https://murena.io", asked.getStringExtra(LoginActivity.EXTRA_SERVER))
+        asked.putExtra(LoginActivity.EXTRA_SERVER, "https://127.0.0.1:1")
+        val root = Robolectric.buildActivity(LoginActivity::class.java, asked).setup().get().window.decorView
+        val web = views(root).filterIsInstance<WebView>().single()
+        assertEquals("https://127.0.0.1:1/signup/", shadowOf(web).lastLoadedUrl)
+        assertTrue("Create your account on 127.0.0.1" in texts(root))
+        tap(root, "Account created, sign in")
+        assertTrue("Sign in to 127.0.0.1" in texts(root))
+        assertFalse("Account created, sign in" in texts(root))
     }
 
     @Test fun aGroupIsMadeAndSomeoneInvitedOnTheScreen() {

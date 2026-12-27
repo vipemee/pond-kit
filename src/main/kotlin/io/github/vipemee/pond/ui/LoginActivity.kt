@@ -7,16 +7,20 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.vipemee.pond.LoginFlow
 import io.github.vipemee.pond.R
 import io.github.vipemee.pond.pond
@@ -25,12 +29,21 @@ import kotlin.concurrent.thread
 
 /**
  * Murena sign-in: an isolated WebView with fresh cookies, HTTPS only, restricted to the server's
- * domain, everything erased on exit. The app gets an app password, never the password.
+ * domain, everything erased on exit. The app gets an app password, never the password. With
+ * [EXTRA_SIGN_UP], the server's page to create an account comes first.
  */
 class LoginActivity : AppCompatActivity() {
     private var web: WebView? = null
     private lateinit var host: TextView
+    private lateinit var status: TextView
+    private var signingIn = false
     @Volatile private var cancelled = false
+
+    /** Scrolls when the text is large or the window low, rather than leave no room for the page. */
+    private class Header(context: Context) : ScrollView(context) {
+        override fun onMeasure(width: Int, height: Int) =
+            super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(height) * 2 / 5, MeasureSpec.AT_MOST))
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,12 +55,23 @@ class LoginActivity : AppCompatActivity() {
             return
         }
         val serverHost = URL(server).host
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(button(getString(R.string.pond_cancel), outlined = true) { finish() })
-        root.addView(label(getString(R.string.pond_login_title, serverHost)))
+        val signUp = intent.getBooleanExtra(EXTRA_SIGN_UP, false)
+        val title = label(getString(if (signUp) R.string.pond_sign_up_title else R.string.pond_login_title, serverHost))
         // The WebView has no address bar: always show which site the page comes from.
         host = label(getString(R.string.pond_login_page, serverHost), muted = true, size = 13f)
-        root.addView(host)
+        status = label("", muted = true, size = 13f)
+        val header = padded(button(getString(R.string.pond_cancel), outlined = true) { finish() }, host, title, status)
+        if (signUp) {
+            lateinit var done: View
+            done = button(getString(R.string.pond_sign_up_done)) {
+                header.removeView(done)
+                title.text = getString(R.string.pond_login_title, serverHost)
+                signIn(server)
+            }
+            header.addView(done, 1)
+        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(Header(this).apply { addView(header) }, LinearLayout.LayoutParams(-1, -2))
         val view = WebView(this)
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -60,6 +84,8 @@ class LoginActivity : AppCompatActivity() {
         view.settings.javaScriptEnabled = true // the Murena sign-in page needs it
         view.settings.domStorageEnabled = true
         view.settings.allowFileAccess = false
+        view.settings.useWideViewPort = false
+        view.settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
         val extraHosts = pond.host.loginExtraHosts
@@ -73,13 +99,21 @@ class LoginActivity : AppCompatActivity() {
 
             override fun onPageStarted(v: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 runCatching { URL(url).host }.getOrNull()?.let { host.text = getString(R.string.pond_login_page, it) }
+                status.setText(R.string.pond_login_loading)
+            }
+
+            override fun onPageFinished(v: WebView, url: String?) {
+                status.setText(if (signUp && !signingIn) R.string.pond_sign_up_hint else R.string.pond_login_hint)
+                v.evaluateJavascript(FIT_WIDTH, null)
             }
         }
         web = view
-        signIn(server)
+        if (signUp) view.loadUrl("$server/signup/") else signIn(server)
     }
 
     private fun signIn(server: String) {
+        signingIn = true
+        status.setText(R.string.pond_login_loading)
         val pond = pond
         val interval = pond.host.loginPollMs
         val attempts = pond.host.loginAttempts
@@ -133,12 +167,36 @@ class LoginActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SERVER = "server"
+        const val EXTRA_SIGN_UP = "sign_up"
         private const val MURENA = "https://murena.io"
 
-        /** Asks for the server, then opens the sign-in window. */
-        fun ask(context: Context) = context.ask(
-            context.getString(R.string.pond_sign_in), context.getString(R.string.pond_server), MURENA,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
-        ) { context.startActivity(Intent(context, LoginActivity::class.java).putExtra(EXTRA_SERVER, it)) }
+        /**
+         * Murena's page is a little wider than its window, which cuts the text at the right edge: every box is
+         * made to fit. A style, so that what the page adds later is covered too.
+         */
+        private val FIT_WIDTH = """
+            (function () {
+              if (document.getElementById('pond-fit')) return;
+              var s = document.createElement('style');
+              s.id = 'pond-fit';
+              s.textContent = 'html,body{max-width:100vw;overflow-x:hidden}' +
+                '*{box-sizing:border-box;max-width:100%;min-width:0;overflow-wrap:anywhere}' +
+                'svg,img,.material-design-icon{flex-shrink:0;min-width:auto}' +
+                'button,button *{white-space:normal!important;text-overflow:clip!important;height:auto}';
+              document.head.appendChild(s);
+            })()
+        """.trimIndent()
+
+        /** Asks for the server, then opens the window to sign in or to create an account. */
+        fun ask(context: Context) {
+            val server = context.input(context.getString(R.string.pond_server), MURENA, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+            fun open(signUp: Boolean) = context.startActivity(
+                Intent(context, LoginActivity::class.java).putExtra(EXTRA_SERVER, server.text.toString()).putExtra(EXTRA_SIGN_UP, signUp),
+            )
+            MaterialAlertDialogBuilder(context).setTitle(R.string.pond_sign_in).setView(context.padded(server))
+                .setPositiveButton(R.string.pond_ok) { _, _ -> open(signUp = false) }
+                .setNeutralButton(R.string.pond_sign_up) { _, _ -> open(signUp = true) }
+                .setNegativeButton(R.string.pond_cancel, null).show()
+        }
     }
 }
