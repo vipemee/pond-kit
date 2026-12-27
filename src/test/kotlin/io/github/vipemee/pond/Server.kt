@@ -85,8 +85,13 @@ class Server {
 
     companion object {
         /** Written by the code of FrogTick 0.1.0-beta6: this server, and the states of alice (creator), bob (member) and carol (waiting). */
-        fun beta6(): Pair<Server, JSONObject> {
-            val o = JSONObject(Server::class.java.getResource("/beta6.json")!!.readText())
+        fun beta6() = stored("/beta6.json")
+
+        /** Written by pond-kit 0.2.0: this server, and `groups.bin` of alice (creator) and bob (member). Carol was invited. */
+        fun v020() = stored("/v020.json")
+
+        private fun stored(name: String): Pair<Server, JSONObject> {
+            val o = JSONObject(Server::class.java.getResource(name)!!.readText())
             val s = Server()
             o.getJSONObject("files").let { f -> f.keys().forEach { s.files[it] = Base64.getDecoder().decode(f.getString(it)) } }
             o.getJSONObject("tags").let { t -> t.keys().forEach { s.tags[it] = t.getInt(it) } }

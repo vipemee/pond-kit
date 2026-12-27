@@ -13,6 +13,10 @@ screens. AGPLv3.
   something else).
 - Files are asked under the account's id, which can differ from its sign-in name. The server is asked for it
   once; it is kept with the groups.
+- Signing out pauses the groups, it does not leave them. **Their keys stay on the phone**, encrypted with a key
+  of the Android Keystore, bound to the server and the account, and come back when the same account signs in
+  again. Another account neither sees nor uses them. Only leaving or deleting a group gives it up (or removing
+  the app and its data).
 
 ## Use
 

@@ -34,7 +34,9 @@ class MurenaCloudTest {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 asked.add("${request.method} ${request.path}")
-                return if ("cloud/user" in request.path!!) user else MockResponse().setBody("content")
+                return if ("cloud/user" in request.path!!) user
+                else if (request.method == "PROPFIND") MockResponse().setResponseCode(if ("ann%207" in request.path!!) 207 else 404)
+                else MockResponse().setBody("content")
             }
         }
         start()
@@ -121,6 +123,15 @@ class MurenaCloudTest {
         user = MockResponse().setResponseCode(404)
         assertThrows(IOException::class.java) { cloud("..").get(file) }
         assertEquals(question, asked.last())
+    }
+
+    /** The server knows the account by its id only: under the name nothing is found, which says nothing of the groups. */
+    @Test fun anAccountTheServerDoesNotShowIsNotAnEmptyOne() {
+        cloud().checkAccount()
+        assertEquals("PROPFIND /remote.php/dav/files/ann%207", asked.last())
+        user = MockResponse().setResponseCode(403)
+        assertTrue(cloud().list("Pond/g").isEmpty())
+        assertThrows(IOException::class.java) { cloud().checkAccount() }
     }
 
     @Test fun theGuardComesBeforeAnyRequest() {

@@ -94,7 +94,7 @@ class Page(val activity: AppCompatActivity, title: String, back: Boolean, val bo
     }
 
     private fun sync(done: () -> Unit) {
-        if (activity.pond.views.isEmpty()) {
+        if (activity.pond.ready && activity.pond.views.isEmpty()) {
             toast(activity.getString(R.string.pond_pull_no_group))
             return done()
         }

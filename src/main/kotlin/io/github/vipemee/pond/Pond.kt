@@ -31,6 +31,13 @@ class Pond(val host: PondHost) {
     /** See [Cloud.userId]. */
     private var userId: String? = null
 
+    /** The groups of the accounts this phone signed out of, one object for each, written as [section]. */
+    private val kept = ArrayList<JSONObject>()
+
+    /** False from a sign-in until the server told which account it is, when groups are kept that may be its own. */
+    @Volatile var ready = false
+        private set
+
     /** Copies for the screens, refreshed after each change. */
     @Volatile var views: List<GroupView> = emptyList()
         private set
@@ -39,16 +46,18 @@ class Pond(val host: PondHost) {
 
     init {
         PondLog.sink = host::log
-        if (account != null) host.storage.loadGroups()?.let { text ->
-            val o = JSONObject(text)
-            o.keys().asSequence().filter { it != USED && it != USER_ID }.forEach { id ->
-                val group = o.getJSONObject(id)
-                groups[id] = GroupState.fromJson(group.remove("state") as JSONObject)
-                extras[id] = group
-            }
-            userId = o.optString(USER_ID).ifEmpty { null }
-            o.optJSONArray(USED)?.let { a -> (0 until a.length()).forEach { used.add(a.getString(it)) } }
+        val o = JSONObject(host.storage.loadGroups() ?: "{}")
+        val old = LOGIN !in o // written by 0.2.0 or before: it can only be the account signed in
+        o.optJSONArray(KEPT)?.let { a -> (0 until a.length()).forEach { kept.add(a.getJSONObject(it)) } }
+        o.remove(KEPT)
+        val a = account
+        if (a != null) {
+            ready = if (old) kept.isEmpty() else o.getString(LOGIN) == a.login && o.getString(SERVER) == a.server
+            if (ready) attach(listOf(o))
         }
+        if (!ready && !old) kept.add(o)
+        // From now on the file says whose groups they are.
+        if (ready && old && groups.isNotEmpty()) runCatching { write() }.onFailure { host.failed("group", it) }
         publish()
     }
 
@@ -63,9 +72,9 @@ class Pond(val host: PondHost) {
 
     fun changed() = listeners.toList().forEach { it() }
 
-    private fun save() = synchronized(lock) {
-        if (account == null) return@synchronized
-        val o = JSONObject()
+    /** What this phone keeps for the account signed in: its groups by id, and the names below. */
+    private fun section(a: LoginFlow.Account): JSONObject {
+        val o = JSONObject().put(SERVER, a.server).put(LOGIN, a.login)
         groups.forEach { (id, s) ->
             val group = JSONObject().put("state", s.toJson())
             extras[id]?.let { e -> e.keys().forEach { group.put(it, e.get(it)) } }
@@ -74,8 +83,84 @@ class Pond(val host: PondHost) {
         if (used.isNotEmpty()) o.put(USED, JSONArray(used))
         userId = connected?.knownUserId ?: userId
         userId?.let { o.put(USER_ID, it) }
-        host.storage.saveGroups(o.toString())
+        return o
     }
+
+    private fun write() {
+        val o = account?.takeIf { ready }?.let { section(it) } ?: JSONObject()
+        if (kept.isNotEmpty()) o.put(KEPT, JSONArray(kept))
+        host.storage.saveGroups(if (o.length() == 0) null else o.toString())
+    }
+
+    private fun save() = synchronized(lock) { if (account != null && ready) write() }
+
+    /** Takes the groups of these [sections] up again. All or nothing: they are read before anything changes. */
+    private fun attach(sections: List<JSONObject>) {
+        val states = LinkedHashMap<String, GroupState>()
+        val data = HashMap<String, JSONObject>()
+        for (section in sections) {
+            val o = JSONObject(section.toString())
+            for (id in o.keys().asSequence().filter { it !in NAMES && it !in states }) {
+                val group = o.getJSONObject(id)
+                states[id] = GroupState.fromJson(group.remove("state") as JSONObject)
+                data[id] = group
+            }
+            o.optJSONArray(USED)?.let { a -> (0 until a.length()).forEach { used.add(a.getString(it)) } }
+            if (userId == null) userId = o.optString(USER_ID).ifEmpty { null }
+        }
+        groups.putAll(states)
+        extras.putAll(data)
+    }
+
+    /** Puts the groups of the account aside. Whatever still runs with them can no longer save, so ends in an error. */
+    private fun detach() {
+        val a = account
+        if (a != null && ready && (groups.isNotEmpty() || used.isNotEmpty())) kept.add(section(a))
+        ready = false
+        service = null
+        connected = null
+        userId = null
+        groups.clear()
+        extras.clear()
+        used.clear()
+    }
+
+    /**
+     * After a sign-in: brings back what the phone kept for this very account. The server is asked which one it
+     * is, because the same account can sign in under two names, and a name can pass to another account.
+     */
+    private fun identify() {
+        while (!ready) {
+            val a = account ?: return
+            val c = cloud ?: return
+            val id = c.userId()
+            synchronized(lock) {
+                if (account === a && connected === c && !ready) {
+                    // The surest first: it wins if two hold the same group.
+                    val own = kept.filter { isOf(it, a, id) }.sortedBy { USER_ID !in it }
+                    userId = id
+                    attach(own)
+                    kept.removeAll(own.toSet())
+                    if (id == null) c.knownUserId = userId
+                    publish() // before anyone reads "ready, and no group"
+                    ready = true
+                    save()
+                }
+            }
+        }
+    }
+
+    private fun isOf(section: JSONObject, a: LoginFlow.Account, id: String?): Boolean {
+        if (!section.getString(SERVER).equals(a.server, ignoreCase = true)) return false
+        val known = section.optString(USER_ID)
+        if (id != null && known.isNotEmpty()) return known.equals(id, ignoreCase = true)
+        return listOf(section.getString(LOGIN), known).any { it.isNotEmpty() && (it.equals(a.login, ignoreCase = true) || it.equals(id, ignoreCase = true)) }
+    }
+
+    private operator fun JSONObject.contains(name: String) = has(name)
+
+    /** Whether this phone still has its part of a group, also when signed out of the account that is in it. */
+    fun keeps(groupId: String): Boolean = synchronized(lock) { groupId in groups || kept.any { groupId in it } }
 
     private fun view(s: GroupState) = GroupView(
         s.groupId, s.name, s.folder, s.joined, s.isCreator, s.memberId, s.members,
@@ -130,7 +215,10 @@ class Pond(val host: PondHost) {
     /** Runs a server operation in the background, one at a time; [done] gets the result on the main thread. */
     fun <T> run(work: Session.() -> T, done: (Result<T>) -> Unit = {}) {
         io.execute {
-            val result = runCatching { Session(service()).work() }
+            val result = runCatching {
+                identify()
+                Session(service()).work()
+            }
             result.onFailure { host.failed("group", it) }
             runCatching { synchronized(lock) { if (connected?.knownUserId != userId) save() } }.onFailure { host.failed("group", it) }
             publish()
@@ -221,7 +309,8 @@ class Pond(val host: PondHost) {
         /** The app is told before this is saved: if it is stopped in between, the group is found gone again. */
         private fun drop(s: GroupState, left: Boolean) {
             synchronized(lock) {
-                groups.remove(s.groupId) ?: return // signed out meanwhile
+                if (groups[s.groupId] !== s) return // signed out meanwhile
+                groups.remove(s.groupId)
                 extras.remove(s.groupId)
                 if (s.joined && s.request.isNotEmpty()) used.add(s.request)
             }
@@ -246,7 +335,7 @@ class Pond(val host: PondHost) {
             main.post { sync(done) }
             return
         }
-        if (account == null || views.isEmpty()) return done(null)
+        if (account == null || ready && views.isEmpty()) return done(null)
         waiting.add(done)
         if (syncing) {
             again = true
@@ -274,7 +363,10 @@ class Pond(val host: PondHost) {
         io.execute {
             var failure: Throwable? = null
             fun step(what: Session.() -> Unit) {
-                if (a != null && account === a) runCatching { Session(service()).what() }.onFailure {
+                if (a != null && account === a) runCatching {
+                    identify()
+                    Session(service()).what()
+                }.onFailure {
                     host.failed("sync", it)
                     failure = it
                 }
@@ -298,38 +390,35 @@ class Pond(val host: PondHost) {
         }
     }
 
-    /** Main thread only, as [signOut]. */
+    /** The groups this phone kept for that account come back once the server has told which one it is. Main thread only, as [signOut]. */
     fun signedIn(a: LoginFlow.Account) {
-        host.storage.saveAccount(a)
         synchronized(lock) {
-            // Signed in again: nothing goes on with the former password.
-            service = null
-            connected = null
+            // Maybe another account, without a sign-out: first on disk, nothing goes on with the former one.
+            detach()
+            write()
+            host.storage.saveAccount(a)
             account = a
-            if (userId != null) {
-                userId = null
-                save() // nor with the former account's id after a restart
-            }
+            ready = kept.isEmpty()
         }
+        publish()
         host.signedIn()
         changed()
+        if (!ready) run({})
     }
 
-    /** Forgets the account and the groups at once; [done] then tells whether the server revoked the app password. */
+    /**
+     * Forgets the account and pauses its groups at once: they stay on this phone, encrypted, until the same
+     * account signs in again. [done] then tells whether the server revoked the app password.
+     */
     fun signOut(done: (revoked: Boolean) -> Unit = {}) {
         val a = account ?: return
         val left = views
-        // An operation still running can no longer save anything, so ends in an error.
         synchronized(lock) {
+            detach()
+            // If this fails, the file keeps the last state saved, and says whose it is.
+            runCatching { write() }.onFailure { host.failed("sign-out", it) }
             account = null
-            service = null
-            connected = null
-            userId = null
-            groups.clear()
-            extras.clear()
-            used.clear()
             host.storage.saveAccount(null)
-            host.storage.saveGroups(null)
         }
         publish()
         host.signedOut(left)
@@ -344,5 +433,9 @@ class Pond(val host: PondHost) {
     private companion object {
         const val USED = "used"
         const val USER_ID = "userId"
+        const val SERVER = "server"
+        const val LOGIN = "login"
+        const val KEPT = "kept"
+        val NAMES = setOf(USED, USER_ID, SERVER, LOGIN, KEPT)
     }
 }

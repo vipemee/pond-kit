@@ -29,6 +29,7 @@
     <string name="pond_pull_no_group">Rien à mettre à jour : vous n’êtes dans aucun groupe.</string>
     <string name="pond_sync_failed">Échec de la synchronisation : %1$s</string>
     <string name="pond_error">Un problème est survenu : %1$s</string>
+    <string name="pond_identifying">Recherche des groupes de ce compte gardés sur ce téléphone…</string>
     <string name="pond_working">En cours…</string>
     <string name="pond_login_title">Connexion à %1$s</string>
     <string name="pond_login_page">Page de : %1$s</string>
@@ -40,7 +41,7 @@
     <string name="pond_ok">OK</string>
     <string name="pond_sign_in_why">Nécessaire uniquement pour les groupes.</string>
     <string name="pond_sign_in_password">L’application reçoit son propre mot de passe d’application, révocable dans les réglages de sécurité Murena. Il peut techniquement ouvrir tout votre compte ; %1$s n’utilise que son dossier %2$s et les dossiers de groupe partagés avec elle.</string>
-    <string name="pond_sign_out_text">Ce téléphone quitte ses groupes.</string>
+    <string name="pond_sign_out_text">Vos groupes restent sur ce téléphone, chiffrés et en pause : ils reviennent quand vous vous reconnectez au même compte sur ce téléphone. Pour quitter un groupe définitivement, quittez-le avant de vous déconnecter.</string>
     <string name="pond_leave_text">Ce téléphone ne recevra plus rien du groupe.</string>
     <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>
     <string name="pond_invited">Invitation envoyée. La personne l’accepte dans %1$s, sous Groupes.</string>
