@@ -20,6 +20,10 @@ screens. AGPLv3.
   again. Another account neither sees nor uses them. Only leaving or deleting a group gives it up (or removing
   the app and its data).
 
+- An app may also keep files of its own in the account, outside any group (`PondHost.syncsWithoutGroup`,
+  `SyncWork.own`): `Cloud.checkOwn` refuses a folder that belongs to someone else or is shared, and `Cloud.putIf`
+  never replaces a version that was not read. Only the folder of a group can be shared by the app.
+
 ## Use
 
 ```kotlin

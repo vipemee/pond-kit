@@ -142,8 +142,8 @@ class GroupsTest {
             "Documents", "HopMap/solo/pos.bin", "FrogTickX/a", "FrogTick/../Documents", "FrogTick//a", "",
             "ffffffffffffffffffffffffffffffff/pos", "Shared", "Shared/y", "FrogTick/a\\..\\b",
         )) assertThrows(bad, SecurityException::class.java) { guard.check(bad) }
-        guard.checkShare("FrogTick/g")
-        for (bad in listOf("FrogTick", "Documents/x", "0123456789abcdef0123456789abcdef")) {
+        guard.checkShare("FrogTick/0123456789abcdef0123456789abcdef")
+        for (bad in listOf("FrogTick", "FrogTick/backup", "FrogTick/0123456789abcdef0123456789abcdef/mls", "Documents/x", "0123456789abcdef0123456789abcdef")) {
             assertThrows(bad, SecurityException::class.java) { guard.checkShare(bad) }
         }
         assertTrue(guard.isGroupFolder("/FrogTick/0123456789abcdef0123456789abcdef"))

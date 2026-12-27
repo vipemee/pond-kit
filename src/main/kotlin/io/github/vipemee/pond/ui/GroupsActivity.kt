@@ -5,7 +5,6 @@ import android.text.InputType
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import io.github.vipemee.pond.Cloud
 import io.github.vipemee.pond.GroupView
 import io.github.vipemee.pond.Invitation
 import io.github.vipemee.pond.Pond
@@ -40,8 +39,6 @@ class GroupsActivity : AppCompatActivity() {
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-
-    private fun reason(e: Throwable) = (e as? Cloud.Refused)?.detail?.ifEmpty { null } ?: e.message ?: e.javaClass.simpleName
 
     private fun failed(e: Throwable) =
         toast(if (e is UnknownAccount) getString(R.string.pond_unknown_account) else getString(R.string.pond_error, reason(e)))

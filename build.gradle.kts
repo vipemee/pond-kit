@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.vipemee"
-version = "0.3.0"
+version = "0.3.1"
 
 android {
     namespace = "io.github.vipemee.pond"

@@ -54,6 +54,10 @@ abstract class PondHost {
 
     /** What the app adds to each round of [Pond.sync]. */
     open fun syncWork(): SyncWork? = null
+    /** The app has files of its own to sync ([SyncWork.own]), so there is something to do without a group too. */
+    open val syncsWithoutGroup: Boolean get() = false
+    /** In the user's words, for the screens; null to show the error's own. */
+    open fun explain(e: Throwable): String? = null
     /** The app's own rows in a group's card on the groups screen. */
     open fun groupRows(activity: Activity, group: GroupView): List<View> = emptyList()
 }
@@ -62,6 +66,8 @@ abstract class PondHost {
 interface SyncWork {
     /** In the background, for each joined group once it is up to date. A failure is reported and does not stop the other groups. */
     fun exchange(session: Pond.Session, group: GroupState)
+    /** In the background after the groups, also when there is none: files that belong to the account alone. A failure is reported. */
+    fun own(session: Pond.Session) {}
     /** Then on the main thread, unless signed out meanwhile. */
     fun merge() {}
     /** Last, in the background: [Pond.setData] for what was read, now that it is merged. */
