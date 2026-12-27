@@ -144,21 +144,37 @@ class Groups(
     fun invite(s: GroupState, account: String) {
         require(s.isCreator)
         require(account.isNotBlank())
-        val who = cloud.resolve(account) ?: throw UnknownAccount(account.trim())
+        val who = cloud.resolve(account)
+        PondLog.log("groups", "invite: account " + if (who == null) "not found" else "found")
+        if (who == null) throw UnknownAccount(account.trim())
         val secret = JoinAuth.newSecret()
         val note = "$linkScheme://join#g=${s.groupId}&s=$secret"
         s.invites[who]?.let { old -> runCatching { cloud.unshare(old.shareId) } }
         s.invites[who] = GroupState.Invite(secret, cloud.share(s.folder, who, note))
+        PondLog.log("groups", "invite: folder shared")
         save(s)
     }
 
     /** Invitations waiting for this account, groups in [known] left out. */
-    fun invitations(known: Set<String>): List<Invitation> = cloud.received().mapNotNull { r ->
-        val groupId = r.path.trimEnd('/').substringAfterLast('/')
-        val m = Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(r.note.trim())
-        // The note is written by the sharer: it must name the very folder it is attached to.
-        if (m == null || m.groupValues[1] != groupId || groupId in known) null
-        else Invitation(groupId, m.groupValues[2], r.owner, r.mount)
+    fun invitations(known: Set<String>): List<Invitation> {
+        var withoutNote = 0
+        var already = 0
+        val found = cloud.received().mapNotNull { r ->
+            val groupId = r.path.trimEnd('/').substringAfterLast('/')
+            val m = Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(r.note.trim())
+            // The note is written by the sharer: it must name the very folder it is attached to.
+            if (m == null || m.groupValues[1] != groupId) {
+                withoutNote++
+                null
+            } else if (groupId in known) {
+                already++
+                null
+            } else {
+                Invitation(groupId, m.groupValues[2], r.owner, r.mount)
+            }
+        }
+        PondLog.log("state", "invitations: ${found.size} waiting, $already already known, $withoutNote without this app's invitation note")
+        return found
     }
 
     private fun requestName(secret: String): String =
@@ -175,6 +191,7 @@ class Groups(
         val name = requestName(invitation.secret)
         cloud.put("${s.folder}/keypackages/$name.bin", JoinAuth.seal(invitation.secret, s.groupId, name, keyPackage))
         save(s)
+        PondLog.log("groups", "join request sent, waiting for the creator")
         return s
     }
 
@@ -183,6 +200,8 @@ class Groups(
         require(s.isCreator)
         val waiting = cloud.list("${s.folder}/keypackages").map { it.name }.toSet()
         val admitted = ArrayList<String>()
+        val pending = s.invites.values.count { it.memberId == null }
+        if (pending > 0) PondLog.log("state", "approval: $pending invited and not yet joined, ${waiting.size} join requests in the folder")
         for ((account, invite) in s.invites.toList()) {
             val name = requestName(invite.secret)
             if (invite.memberId != null || "$name.bin" !in waiting) continue
@@ -206,6 +225,7 @@ class Groups(
             writeConfig(s)
             cloud.delete(path)
             admitted.add(account)
+            PondLog.log("groups", "member admitted")
         }
         return admitted
     }
@@ -253,6 +273,7 @@ class Groups(
             }
             s.pending = null
             capture(s)
+            PondLog.log("groups", "joined the group")
             // Commits up to this welcome are part of the state it gave.
             val upTo = m.name.removeSuffix("-w.bin")
             s.applied.addAll(messages.map { it.name }.filter { it.substringBeforeLast('-') <= upTo })

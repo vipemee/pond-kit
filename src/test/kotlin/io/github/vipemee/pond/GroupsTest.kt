@@ -53,7 +53,9 @@ private class Server {
         }
         override fun unshare(shareId: Long) { shares.removeAll { it.id == shareId } }
         override fun received() = shares.filter { it.with == user }
-            .map { Cloud.Received("/" + it.path, it.path.substringAfterLast('/'), it.owner, it.note) }
+            // As Nextcloud does: the recipient is told where the folder sits in their own files.
+            .map { it to it.path.substringAfterLast('/') }
+            .map { (share, name) -> Cloud.Received("/$name", name, share.owner, share.note) }
     }
 }
 
@@ -117,6 +119,19 @@ class GroupsTest {
         assertEquals(2, c.members.size)
     }
 
+    @Test fun aReceivedShareIsRecognisedByTheRecipientsPath() {
+        val guard = Confinement("Pond") { emptyList() }
+        val id = "0123456789abcdef0123456789abcdef"
+        assertTrue(guard.isGroupFolder("/$id"))
+        assertTrue(guard.isGroupFolder("/Shares/$id/"))
+        assertFalse(guard.isGroupFolder("/Photos"))
+    }
+
+    @Test fun anotherAppsInvitationIsNotOffered() {
+        server.cloud("alice").share("Pond/0123456789abcdef0123456789abcdef", "bob", "hopmap://join#g=0123456789abcdef0123456789abcdef")
+        assertTrue(bob.groups.invitations(emptySet()).isEmpty())
+    }
+
     @Test fun aRequestWithoutTheSecretIsRefused() {
         val a = alice.groups.create("Family", "alice")
         alice.groups.invite(a, "bob")
@@ -153,7 +168,6 @@ class GroupsTest {
             assertThrows(bad, SecurityException::class.java) { guard.checkShare(bad) }
         }
         assertTrue(guard.isGroupFolder("/FrogTick/0123456789abcdef0123456789abcdef"))
-        assertFalse(guard.isGroupFolder("/HopMap/0123456789abcdef0123456789abcdef"))
     }
 
     @Test fun listingsAreParsedAndOnlyHttpsIsAccepted() {

@@ -70,7 +70,11 @@ class Confinement(private val root: String, private val mounts: () -> Collection
         if (segs.size < 2 || segs.first() != root) refuse(path)
     }
 
-    /** True for an owner path the app is interested in: "/<root>/<32-hex group id>". */
-    fun isGroupFolder(ownerPath: String): Boolean =
-        Regex("/?" + Regex.escape(root) + "/[0-9a-f]{32}/?").matches(ownerPath)
+    /**
+     * True for a received share that may be a group folder: its name is 32 hex digits. The server
+     * gives the path as the recipient sees it ("/<group id>", or below their share folder), never the
+     * owner's "<root>/<group id>". The note of the share then has to name this app and that folder.
+     */
+    fun isGroupFolder(path: String): Boolean =
+        Regex("[0-9a-f]{32}").matches(path.trimEnd('/').substringAfterLast('/'))
 }

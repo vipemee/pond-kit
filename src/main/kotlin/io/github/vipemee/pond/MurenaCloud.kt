@@ -45,6 +45,9 @@ class MurenaCloud(
     private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", auth).header("User-Agent", userAgent)
 
     private fun <T> call(r: Request.Builder, read: (Response) -> T): T = http.newCall(r.build()).execute().use { resp ->
+        // Changes, sharing calls and failures are logged; routine reads that worked are not.
+        val method = resp.request.method
+        if (resp.code >= 400 || method !in ROUTINE || "dav" !in resp.request.url.pathSegments) PondLog.log("http", "$method ${shortPath(resp.request.url)} -> ${resp.code}")
         if (resp.code == 401 || resp.code == 403) throw Cloud.Denied("HTTP ${resp.code}")
         read(resp)
     }
@@ -131,12 +134,23 @@ class MurenaCloud(
         val data = ocs(request(sharing().addQueryParameter("shared_with_me", "true").build()).get(), "shares")
             .getJSONArray("data")
         // The server lists every share of the account: all but the app's own are dropped here, unlogged.
-        return (0 until data.length()).map { data.getJSONObject(it) }
-            .filter { guard.isGroupFolder(it.optString("path")) }
+        val found = (0 until data.length()).map { data.getJSONObject(it) }
+            .filter { guard.isGroupFolder(it.optString("path")) && guard.isGroupFolder(it.optString("file_target")) }
             .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note")) }
+        PondLog.log("state", "shares received: ${data.length()} in all, ${found.size} look like group folders")
+        return found
+    }
+
+    /** What a log may show of a URL: no server, no account name, no query. */
+    private fun shortPath(url: HttpUrl): String {
+        val segs = url.pathSegments
+        val files = segs.indexOf("files")
+        return if ("dav" in segs && files >= 0) segs.drop(files + 2).joinToString("/") else segs.takeLast(2).joinToString("/")
     }
 
     companion object {
+        private val ROUTINE = setOf("GET", "PROPFIND")
+
         private val RESPONSE = Regex("(?is)<(?:\\w+:)?response>(.*?)</(?:\\w+:)?response>")
         private val HREF = Regex("(?is)<(?:\\w+:)?href>([^<]+)</(?:\\w+:)?href>")
         private val ETAG = Regex("(?is)<(?:\\w+:)?getetag>([^<]+)</(?:\\w+:)?getetag>")
