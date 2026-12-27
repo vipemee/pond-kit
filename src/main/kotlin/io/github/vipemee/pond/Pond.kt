@@ -28,6 +28,8 @@ class Pond(val host: PondHost) {
     private var service: Groups? = null
     private var connected: Cloud? = null
     @Volatile private var joining: String? = null
+    /** See [Cloud.userId]. */
+    private var userId: String? = null
 
     /** Copies for the screens, refreshed after each change. */
     @Volatile var views: List<GroupView> = emptyList()
@@ -39,11 +41,12 @@ class Pond(val host: PondHost) {
         PondLog.sink = host::log
         if (account != null) host.storage.loadGroups()?.let { text ->
             val o = JSONObject(text)
-            o.keys().asSequence().filter { it != USED }.forEach { id ->
+            o.keys().asSequence().filter { it != USED && it != USER_ID }.forEach { id ->
                 val group = o.getJSONObject(id)
                 groups[id] = GroupState.fromJson(group.remove("state") as JSONObject)
                 extras[id] = group
             }
+            userId = o.optString(USER_ID).ifEmpty { null }
             o.optJSONArray(USED)?.let { a -> (0 until a.length()).forEach { used.add(a.getString(it)) } }
         }
         publish()
@@ -69,6 +72,8 @@ class Pond(val host: PondHost) {
             o.put(id, group)
         }
         if (used.isNotEmpty()) o.put(USED, JSONArray(used))
+        userId = connected?.knownUserId ?: userId
+        userId?.let { o.put(USER_ID, it) }
         host.storage.saveGroups(o.toString())
     }
 
@@ -85,7 +90,8 @@ class Pond(val host: PondHost) {
     /** The account's files, confined to the app's folder and its groups. Null when signed out. */
     val cloud: Cloud?
         get() = synchronized(lock) {
-            connected ?: account?.let { host.connect(it, Confinement(host.rootFolder, ::mounts)) }.also { connected = it }
+            connected ?: account?.let { host.connect(it, Confinement(host.rootFolder, ::mounts)).also { c -> c.knownUserId = userId } }
+                .also { connected = it }
         }
 
     private fun service(): Groups = synchronized(lock) {
@@ -126,6 +132,7 @@ class Pond(val host: PondHost) {
         io.execute {
             val result = runCatching { Session(service()).work() }
             result.onFailure { host.failed("group", it) }
+            runCatching { synchronized(lock) { if (connected?.knownUserId != userId) save() } }.onFailure { host.failed("group", it) }
             publish()
             main.post {
                 done(result)
@@ -231,8 +238,8 @@ class Pond(val host: PondHost) {
 
     /**
      * One round for every group, with the app's [SyncWork]. [done] gets null on success, on the main thread.
-     * Only one round runs at a time: a call made meanwhile asks for another one, so that slow networks do not
-     * pile rounds up.
+     * Only one round runs at a time: calls made meanwhile ask for a single other one, so that slow networks do
+     * not pile rounds up, and are answered at its end.
      */
     fun sync(done: (Throwable?) -> Unit = {}) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -249,20 +256,19 @@ class Pond(val host: PondHost) {
         round()
     }
 
-    private fun finished(failure: Throwable?) {
-        if (again && account != null) {
-            again = false
-            round()
-            return
-        }
-        syncing = false
+    private fun finished(served: List<(Throwable?) -> Unit>, failure: Throwable?) {
+        syncing = again && account != null
         again = false
-        val callbacks = waiting.toList()
-        waiting.clear()
+        // Signed out: nobody else will answer those who asked for another round.
+        val callbacks = if (syncing) served else served + takeWaiting()
+        if (syncing) round()
         callbacks.forEach { it(failure) }
     }
 
+    private fun takeWaiting() = waiting.toList().also { waiting.clear() }
+
     private fun round() {
+        val served = takeWaiting()
         val work = host.syncWork()
         val a = account
         io.execute {
@@ -275,7 +281,7 @@ class Pond(val host: PondHost) {
             }
             step { failure = refreshAll { work?.exchange(this, it) } }
             main.post {
-                if (account !== a) return@post finished(null) // signed out meanwhile
+                if (account !== a) return@post finished(served, null) // signed out meanwhile
                 work?.merge()
                 io.execute {
                     step {
@@ -285,7 +291,7 @@ class Pond(val host: PondHost) {
                     publish()
                     main.post {
                         changed()
-                        finished(failure)
+                        finished(served, failure)
                     }
                 }
             }
@@ -295,7 +301,16 @@ class Pond(val host: PondHost) {
     /** Main thread only, as [signOut]. */
     fun signedIn(a: LoginFlow.Account) {
         host.storage.saveAccount(a)
-        account = a
+        synchronized(lock) {
+            // Signed in again: nothing goes on with the former password.
+            service = null
+            connected = null
+            account = a
+            if (userId != null) {
+                userId = null
+                save() // nor with the former account's id after a restart
+            }
+        }
         host.signedIn()
         changed()
     }
@@ -309,6 +324,7 @@ class Pond(val host: PondHost) {
             account = null
             service = null
             connected = null
+            userId = null
             groups.clear()
             extras.clear()
             used.clear()
@@ -327,5 +343,6 @@ class Pond(val host: PondHost) {
 
     private companion object {
         const val USED = "used"
+        const val USER_ID = "userId"
     }
 }

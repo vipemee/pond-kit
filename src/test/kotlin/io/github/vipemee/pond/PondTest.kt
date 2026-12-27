@@ -4,15 +4,20 @@ import android.app.Activity
 import android.app.Application
 import android.content.DialogInterface
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.test.core.app.ApplicationProvider
 import io.github.vipemee.pond.ui.GroupsActivity
 import io.github.vipemee.pond.ui.LoginActivity
+import io.github.vipemee.pond.ui.Page
 import io.github.vipemee.pond.ui.label
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -28,7 +33,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 
 /** An app on one phone, with its storage in memory. */
 class TestHost(private val server: Server) : PondHost(), PondStorage {
@@ -38,6 +45,13 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     var savedGroups: String? = null
     var guard: Confinement? = null
     var work: SyncWork? = null
+    /** What the server tells of the account's id, how often it was asked, and with which password. */
+    var id: String? = null
+    var asked = 0
+    var passwords = ArrayList<String>()
+    @Volatile var offline = false
+    /** Requests wait while it is closed. */
+    @Volatile var gate = CountDownLatch(0)
 
     override val rootFolder get() = "Pond"
     override val linkScheme get() = "pondtest"
@@ -50,7 +64,24 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     override fun memberFiles(memberId: String) = listOf("pos/$memberId.bin")
     override fun connect(account: LoginFlow.Account, guard: Confinement): Cloud {
         this.guard = guard
-        return server.cloud(account.login)
+        passwords.add(account.appPassword)
+        val files = server.cloud(account.login)
+        return object : Cloud by files {
+            override var knownUserId: String? = null
+            override fun userId(): String? {
+                gate.await()
+                if (offline) throw IOException("offline")
+                if (knownUserId == null) {
+                    asked++
+                    knownUserId = id
+                }
+                return knownUserId
+            }
+            override fun list(path: String): List<Cloud.Entry> {
+                userId()
+                return files.list(path)
+            }
+        }
     }
 
     override fun loadAccount() = savedAccount
@@ -67,6 +98,15 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     override fun groupGone(group: GroupView, left: Boolean) { told.add(if (left) "left" else "gone") }
     override fun syncWork() = work
     override fun groupRows(activity: Activity, group: GroupView) = listOf(activity.label("own row of ${group.name}"))
+}
+
+/** A screen of an app made with [Page]. */
+class PageActivity : androidx.appcompat.app.AppCompatActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        setTheme(R.style.Theme_Pond)
+        super.onCreate(savedInstanceState)
+        Page(this, "Page", back = true).note("short")
+    }
 }
 
 class TestApp : Application(), PondOwner {
@@ -209,7 +249,147 @@ class PondTest {
         assertTrue(host.logged.toString(), host.logged.none { l -> listOf("alice", "bob", "Family", "secret").any { it in l } })
     }
 
+    @Test fun theAccountsIdIsAskedOnceAndRemembered() {
+        val host = TestHost(server).apply { id = "alice-7" }
+        val alice = Pond(host).also { it.signedIn(account("alice")) }
+        alice.now { invitations() } // no group yet
+        assertEquals("alice-7", JSONObject(host.savedGroups!!).getString("userId"))
+        alice.now { create("Family") }
+        assertNull(alice.syncNow())
+        assertEquals(1, host.asked)
+
+        // The next start, first without a network.
+        val next = TestHost(server).apply { id = "alice-7"; savedAccount = host.savedAccount; savedGroups = host.savedGroups; offline = true }
+        val again = Pond(next)
+        assertEquals("Family", again.views.single().name)
+        assertEquals("offline", again.syncNow()?.message)
+        next.offline = false
+        assertNull(again.syncNow())
+        assertEquals(0, next.asked)
+
+        // Signed in again, maybe to another account: asked again, with the new password.
+        again.signedIn(LoginFlow.Account("https://127.0.0.1:1", "alice", "new"))
+        assertFalse("not even after a restart", "userId" in next.savedGroups!!)
+        assertNull(again.syncNow())
+        assertEquals(1, next.asked)
+        assertEquals(listOf("secret", "new"), next.passwords)
+        again.signOut()
+        assertNull(next.savedGroups)
+    }
+
+    @Test fun anAccountStoredWithoutItsIdGoesOn() {
+        val (alice, _, id) = together()
+        val host = alice.host as TestHost
+        assertFalse("userId" in host.savedGroups!!)
+        val next = TestHost(server).apply { this.id = "alice-7"; savedAccount = host.savedAccount; savedGroups = host.savedGroups; offline = true }
+        val updated = Pond(next)
+        assertEquals(2, updated.now { safetyNumbers(id) }.size)
+        assertEquals("offline", updated.syncNow()?.message)
+        next.offline = false
+        assertNull(updated.syncNow())
+        assertEquals("alice-7", JSONObject(next.savedGroups!!).getString("userId"))
+    }
+
+    @Test fun callsMadeDuringARoundShareOneMoreAndAreAnsweredAtItsEnd() {
+        val (alice, _, _) = together()
+        val gate = CountDownLatch(1)
+        var rounds = 0
+        (alice.host as TestHost).work = object : SyncWork {
+            override fun exchange(session: Pond.Session, group: GroupState) {
+                gate.await()
+                rounds++
+            }
+        }
+        val answers = ArrayList<String>()
+        alice.sync { answers.add("first after $rounds") }
+        repeat(4) { alice.sync { answers.add("other") } }
+        gate.countDown()
+        waitFor("answers") { answers.size == 5 }
+        assertEquals("other", answers.last())
+        assertTrue(answers.first().startsWith("first"))
+        assertEquals(2, rounds)
+        // Signed out during a round: everybody is answered.
+        var ended = 0
+        repeat(3) { alice.sync { ended++ } }
+        alice.signOut()
+        waitFor("answers") { ended == 3 }
+    }
+
     // The shared screens.
+
+    private fun puller(root: View) = views(root).filterIsInstance<SwipeRefreshLayout>().single()
+
+    /** A finger going down the content, then the end of the circle's animation, which only drawing would bring. */
+    private fun pull(root: View) {
+        val circle = views(puller(root)).filterIsInstance<ImageView>().first { it.parent === puller(root) }
+        val place = IntArray(2).also { puller(root).getLocationInWindow(it) }
+        val start = SystemClock.uptimeMillis()
+        fun touch(action: Int, dy: Float) = MotionEvent.obtain(start, start + 20, action, place[0] + 150f, place[1] + 10 + dy, 0)
+            .let { root.dispatchTouchEvent(it); it.recycle() }
+        touch(MotionEvent.ACTION_DOWN, 0f)
+        for (i in 1..10) touch(MotionEvent.ACTION_MOVE, 30f * i)
+        touch(MotionEvent.ACTION_UP, 300f)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        View::class.java.getDeclaredMethod("onAnimationEnd").apply { isAccessible = true }.invoke(circle)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun pullingTheGroupsScreenSyncsAndLooksForInvitations() {
+        val root = screen()
+        pull(root)
+        assertFalse(puller(root).isRefreshing)
+        assertEquals("Nothing to update: you are not signed in to Murena.", ShadowToast.getTextOfLatestToast())
+        val host = app.host
+        assertTrue(host.passwords.isEmpty())
+
+        val bob = phone("bob")
+        val id = bob.now { create("Bobs") }
+        app.pond.signedIn(account("alice"))
+        waitFor("quiet") { "Create a group" in texts(root) }
+        pull(root) // in no group yet
+        waitFor("stopped") { !puller(root).isRefreshing }
+        assertTrue("No invitation received." in texts(root))
+        bob.now { invite(id, "alice") }
+        app.host.gate = CountDownLatch(1)
+        pull(root)
+        assertTrue(puller(root).isRefreshing)
+        app.host.gate.countDown()
+        waitFor("stopped") { !puller(root).isRefreshing }
+        assertTrue(texts(root).toString(), "Join" in texts(root))
+
+        app.pond.now { create("Family") }
+        host.offline = true
+        ShadowToast.reset()
+        pull(root)
+        waitFor("stopped after a failure") { !puller(root).isRefreshing }
+        assertTrue(ShadowToast.showedToast("Sync failed: offline"))
+    }
+
+    @Test fun anotherScreenSyncsWhenPulled() {
+        together()
+        val activity = Robolectric.buildActivity(PageActivity::class.java).setup()
+        val root = activity.get().window.decorView
+        var rounds = 0
+        app.host.work = object : SyncWork {
+            override fun exchange(session: Pond.Session, group: GroupState) { rounds++ }
+        }
+        app.host.gate = CountDownLatch(1)
+        pull(root)
+        assertTrue(puller(root).isRefreshing)
+        app.host.gate.countDown()
+        waitFor("stopped") { !puller(root).isRefreshing }
+        assertEquals(1, rounds)
+        // Left before the end: the circle stops, and nothing is said elsewhere.
+        app.host.offline = true
+        app.host.gate = CountDownLatch(1)
+        pull(root)
+        assertTrue(puller(root).isRefreshing)
+        activity.pause().stop()
+        assertFalse(puller(root).isRefreshing)
+        app.host.gate.countDown()
+        app.pond.syncNow()
+        assertNull(ShadowToast.getTextOfLatestToast())
+    }
 
     private fun views(root: View): List<View> =
         listOf(root) + if (root is ViewGroup) (0 until root.childCount).flatMap { views(root.getChildAt(it)) } else emptyList()

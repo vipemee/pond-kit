@@ -7,6 +7,17 @@ import java.io.IOException
  * ("FrogTick/<groupId>/config.bin", or "<mount>/config.bin" for a folder shared by someone else).
  */
 interface Cloud {
+    /**
+     * The id of this account on the server, which can differ from the name it signs in with (an e-mail
+     * address). Asked once. Null when the server does not tell: the name is then the best guess.
+     */
+    fun userId(): String? = null
+
+    /** What [userId] found so far, without asking; or what it found an earlier time, given back. */
+    var knownUserId: String?
+        get() = null
+        set(_) {}
+
     /** Direct children of [path]; empty when it does not exist. */
     fun list(path: String): List<Entry>
     /** Throws [NotFound]. */

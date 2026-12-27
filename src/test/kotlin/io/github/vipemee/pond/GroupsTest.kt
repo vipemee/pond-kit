@@ -318,6 +318,20 @@ class GroupsTest {
         assertFalse(a.keys[a.epoch].contentEquals(s.keys[s.epoch]))
     }
 
+    @Test fun oneIsRecognisedByIdAndBySignInName() {
+        val cloud = object : Cloud by server.cloud("alice") {
+            override fun userId() = "alice"
+        }
+        val groups = Groups(cloud, "Pond", "pondtest", {}, { t++ }, "a.smith@example.org")
+        val a = groups.create("Family", "a.smith@example.org")
+        for (name in listOf("alice", "Alice@murena.io", "a.smith@example.org")) assertTrue(name, groups.invite(a, name))
+        assertEquals("one invitation, under one name", setOf("a.smith@example.org"), a.invites.keys)
+        assertTrue(server.shares.isEmpty())
+        assertFalse(groups.invite(a, "bob"))
+        groups.delete(a)
+        assertTrue(server.files.keys.none { "/invites/" in it })
+    }
+
     @Test fun theInvitationOfADeletedGroupIsNotOffered() {
         val a = alice.groups.create("Family", "alice")
         alice.groups.invite(a, "alice")

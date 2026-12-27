@@ -38,9 +38,39 @@ class MurenaCloud(
             .readTimeout(it, TimeUnit.MILLISECONDS).writeTimeout(it, TimeUnit.MILLISECONDS).build()
     }
 
+    @Volatile private var id: String? = null
+    private var asked = false
+    private val asking = Any()
+
+    override var knownUserId: String?
+        get() = id
+        set(value) {
+            if (value != null && isUserId(value)) id = value
+        }
+
+    override fun userId(): String? = id ?: synchronized(asking) {
+        if (id == null && !asked) {
+            val url = base.newBuilder().addPathSegments("ocs/v2.php/cloud/user").addQueryParameter("format", "json").build()
+            id = try {
+                call(request(url).header("OCS-APIRequest", "true").get()) { resp ->
+                    if (resp.code >= 500 || resp.code == 429) fail("account", resp) // for now only: asked again next time
+                    if (!resp.isSuccessful) null
+                    else runCatching { JSONObject(resp.body!!.string()).getJSONObject("ocs").getJSONObject("data").getString("id") }.getOrNull()
+                }
+            } catch (e: Cloud.Denied) {
+                null // the request that needs it will tell
+            }?.takeIf { isUserId(it) }
+            asked = true
+            if (id == null) PondLog.log("http", "the server does not tell the account's id")
+        }
+        id
+    }
+
     private fun url(path: String): HttpUrl {
         guard.check(path)
-        val b = base.newBuilder().addPathSegments("remote.php/dav/files").addPathSegment(login)
+        val user = userId() ?: login
+        if (!isUserId(user)) throw IOException("unusable account name")
+        val b = base.newBuilder().addPathSegments("remote.php/dav/files").addPathSegment(user)
         path.trim('/').split('/').forEach { b.addPathSegment(it) }
         return b.build()
     }
@@ -155,6 +185,10 @@ class MurenaCloud(
 
     companion object {
         private val ROUTINE = setOf("GET", "PROPFIND")
+
+        /** The id comes from the server and goes in an address: it must stay one plain part of it. */
+        internal fun isUserId(id: String) =
+            id.isNotBlank() && id.length <= 255 && id != "." && id != ".." && id.none { it == '/' || it == '\\' || it.isISOControl() }
 
         private val RESPONSE = Regex("(?is)<(?:\\w+:)?response>(.*?)</(?:\\w+:)?response>")
         private val HREF = Regex("(?is)<(?:\\w+:)?href>([^<]+)</(?:\\w+:)?href>")
