@@ -35,7 +35,7 @@ abstract class PondHost {
     // From here on, called on the main thread unless said otherwise.
 
     open fun signedIn() {}
-    /** The account is no longer usable; [groups] are the ones this phone was in. */
+    /** The account is no longer usable; [groups] are paused: what the app keeps for them will serve again (see [Pond.keeps]). */
     open fun signedOut(groups: List<GroupView>) {}
     /** In the background, just before the app password is revoked: the last possible use of [account]. */
     open fun beforeRevoke(account: LoginFlow.Account) {}

@@ -18,6 +18,12 @@ interface Cloud {
         get() = null
         set(_) {}
 
+    /**
+     * Throws unless the account's files can be seen. [list] answers "nothing" for a folder that does not exist,
+     * but also when the server does not know the account under that name: that must not pass for a deleted group.
+     */
+    fun checkAccount() {}
+
     /** Direct children of [path]; empty when it does not exist. */
     fun list(path: String): List<Entry>
     /** Throws [NotFound]. */

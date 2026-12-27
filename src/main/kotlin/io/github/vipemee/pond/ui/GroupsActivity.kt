@@ -84,6 +84,7 @@ class GroupsActivity : AppCompatActivity() {
             return
         }
         page.note(getString(R.string.pond_signed_in_as, account.login))
+        if (!pond.ready) page.note(getString(R.string.pond_identifying))
         if (invitations.isNotEmpty()) {
             page.heading(getString(R.string.pond_invitations))
             for (i in invitations) {

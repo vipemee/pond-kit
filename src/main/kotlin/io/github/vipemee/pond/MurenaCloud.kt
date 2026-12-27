@@ -66,11 +66,20 @@ class MurenaCloud(
         id
     }
 
-    private fun url(path: String): HttpUrl {
-        guard.check(path)
+    /** The account's own folder. Only [checkAccount] asks for it, and only whether it is there. */
+    private fun home(): HttpUrl.Builder {
         val user = userId() ?: login
         if (!isUserId(user)) throw IOException("unusable account name")
-        val b = base.newBuilder().addPathSegments("remote.php/dav/files").addPathSegment(user)
+        return base.newBuilder().addPathSegments("remote.php/dav/files").addPathSegment(user)
+    }
+
+    override fun checkAccount() = call(request(home().build()).method("PROPFIND", null).header("Depth", "0")) { resp ->
+        if (resp.code != 207) fail("account", resp)
+    }
+
+    private fun url(path: String): HttpUrl {
+        guard.check(path)
+        val b = home()
         path.trim('/').split('/').forEach { b.addPathSegment(it) }
         return b.build()
     }

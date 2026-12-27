@@ -400,7 +400,10 @@ class Groups(
      */
     fun refresh(s: GroupState) {
         val messages = cloud.list("${s.folder}/mls").filter { !it.isFolder && it.name.endsWith(".bin") }.sortedBy { it.name }
-        if (messages.isEmpty() && cloud.list(s.folder).isEmpty()) throw GroupGone("the group folder is gone")
+        if (messages.isEmpty() && cloud.list(s.folder).isEmpty()) {
+            cloud.checkAccount()
+            throw GroupGone("the group folder is gone")
+        }
         if (s.isCreator) return flush(s) // the creator wrote every commit and already applied it
         if (!s.joined && !completeJoin(s, messages)) return
         applyCommits(s, messages)

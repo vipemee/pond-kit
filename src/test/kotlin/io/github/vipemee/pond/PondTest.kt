@@ -50,6 +50,11 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     var asked = 0
     var passwords = ArrayList<String>()
     @Volatile var offline = false
+    /** Accounts that sign in under another name than their id. */
+    var names: Map<String, String> = emptyMap()
+    /** The server answers, but shows nothing of the account. */
+    @Volatile var unknown = false
+    var fullDisk = false
     /** Requests wait while it is closed. */
     @Volatile var gate = CountDownLatch(0)
 
@@ -65,7 +70,7 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     override fun connect(account: LoginFlow.Account, guard: Confinement): Cloud {
         this.guard = guard
         passwords.add(account.appPassword)
-        val files = server.cloud(account.login)
+        val files = server.cloud(names[account.login] ?: account.login)
         return object : Cloud by files {
             override var knownUserId: String? = null
             override fun userId(): String? {
@@ -73,13 +78,16 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
                 if (offline) throw IOException("offline")
                 if (knownUserId == null) {
                     asked++
-                    knownUserId = id
+                    knownUserId = names[account.login] ?: id
                 }
                 return knownUserId
             }
             override fun list(path: String): List<Cloud.Entry> {
                 userId()
-                return files.list(path)
+                return if (unknown) emptyList() else files.list(path)
+            }
+            override fun checkAccount() {
+                if (unknown) throw IOException("account: HTTP 404")
             }
         }
     }
@@ -87,7 +95,18 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     override fun loadAccount() = savedAccount
     override fun saveAccount(account: LoginFlow.Account?) { savedAccount = account }
     override fun loadGroups() = savedGroups
-    override fun saveGroups(text: String?) { savedGroups = text }
+    override fun saveGroups(text: String?) {
+        if (fullDisk) throw IOException("disk full")
+        savedGroups = text
+    }
+
+    /** The app is started again. */
+    fun restarted() = TestHost(server).also {
+        it.savedAccount = savedAccount
+        it.savedGroups = savedGroups
+        it.names = names
+        it.id = id
+    }
 
     override fun log(tag: String, message: String) { synchronized(logged) { logged.add("$tag: $message") } }
     override fun signedIn() { told.add("signed in") }
@@ -187,7 +206,7 @@ class PondTest {
         assertNull(bob.messages(id))
         assertThrows(IllegalStateException::class.java) { messages.encryptApplicationMessage(ByteArray(1)) }
         alice.now { leave(id) }
-        waitFor("saved") { (alice.host as TestHost).savedGroups == "{}" }
+        waitFor("saved") { id !in (alice.host as TestHost).savedGroups!! }
         assertEquals("left", alice.told.last())
         assertTrue(server.files.isEmpty())
     }
@@ -229,14 +248,260 @@ class PondTest {
         assertNull(restarted.data(id)?.opt("seen"))
     }
 
-    @Test fun signingOutForgetsEverythingAtOnce() {
+    private val Pond.test get() = host as TestHost
+
+    private fun Pond.out(): Pond {
+        var ended = false
+        signOut { ended = true }
+        waitFor("signed out") { ended }
+        return this
+    }
+
+    private fun Pond.back(name: String): Pond {
+        signedIn(LoginFlow.Account("https://127.0.0.1:1", name, "new"))
+        waitFor("groups looked for") { ready }
+        return this
+    }
+
+    private fun says(from: Pond, to: Pond, id: String) {
+        val sent = from.messages(id)!!.encryptApplicationMessage("hello".toByteArray())
+        assertEquals("hello", String(to.messages(id)!!.decryptWithSender(sent).content))
+    }
+
+    @Test fun aMemberWhoSignsInAgainGoesOnWithTheChangesMadeMeanwhile() {
+        val (alice, bob, id) = together()
+        bob.now { confirm(id, safetyNumbers(id)) }
+        bob.setData(id, JSONObject().put("seen", "a file"))
+        assertNull(bob.syncNow())
+        val member = bob.views.single().memberId
+        bob.out()
+        assertTrue(bob.views.isEmpty())
+        assertNull(bob.messages(id))
+        assertNull(bob.data(id))
+        assertNull(bob.syncNow())
+        assertTrue(bob.keeps(id))
+
+        // Someone comes in: a new key. And the app is started twice while signed out.
+        val carol = phone("carol")
+        alice.now { invite(id, "carol") }
+        carol.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        assertNull(carol.syncNow())
+        val again = Pond(Pond(bob.test.restarted()).test.restarted())
+        assertTrue(again.views.isEmpty())
+        assertNull(again.cloud)
+        assertTrue(again.keeps(id))
+
+        again.back("bob")
+        assertEquals("a file", again.data(id)!!.getString("seen"))
+        assertNull(again.syncNow())
+        again.views.single().let {
+            assertEquals(member, it.memberId)
+            assertEquals(3, it.members.size)
+            assertTrue(alice.views.single().memberId in it.verified)
+        }
+        says(alice, again, id)
+        says(again, carol, id)
+        assertTrue(again.now { invitations() }.isEmpty())
+        assertEquals(listOf("signed in", "admitted, now 3"), again.told)
+        // And it stays so at the next start, without a network.
+        val next = Pond(again.test.restarted().apply { offline = true })
+        assertEquals("Family", next.views.single().name)
+        assertNotNull(next.messages(id))
+    }
+
+    @Test fun theCreatorWhoSignsInAgainStillManagesTheGroup() {
+        val (alice, bob, id) = together()
+        val carol = phone("carol")
+        alice.now { invite(id, "carol") }
+        carol.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        assertNull(carol.syncNow())
+        assertNull(bob.syncNow())
+        // The exclusion is decided, but nothing of it can be sent before the sign-out.
+        server.writesLeft = 0
+        assertThrows(IOException::class.java) { alice.now { exclude(id, carol.views.single().memberId) } }
+        alice.out()
+        server.writesLeft = Int.MAX_VALUE
+        assertNull(carol.syncNow())
+        assertEquals(1, carol.views.size)
+
+        val again = Pond(alice.test.restarted()).back("alice")
+        assertTrue(again.views.single().let { it.isCreator && it.unsent })
+        assertNull(again.syncNow())
+        assertFalse(again.views.single().unsent)
+        assertNull(carol.syncNow())
+        assertTrue(carol.views.isEmpty())
+        assertNull(bob.syncNow())
+        says(again, bob, id)
+        val dan = phone("dan")
+        again.now { invite(id, "dan") }
+        dan.now { join(invitations().single()) }
+        assertNull(again.syncNow())
+        assertNull(dan.syncNow())
+        says(dan, again, id)
+    }
+
+    @Test fun aGroupLostWhileSignedOutIsTold() {
+        val (alice, bob, id) = together()
+        val carol = phone("carol")
+        alice.now { invite(id, "carol") }
+        carol.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        assertNull(carol.syncNow())
+        val excluded = carol.views.single().memberId
+        bob.out()
+        carol.out()
+        alice.now { exclude(id, excluded) }
+        carol.back("carol")
+        assertNull(carol.syncNow())
+        assertEquals("gone", carol.told.last())
+        alice.now { leave(id) }
+        bob.back("bob")
+        assertEquals(1, bob.views.size)
+        assertNull(bob.syncNow())
+        assertEquals("gone", bob.told.last())
+        waitFor("forgotten") { !bob.keeps(id) && id !in bob.test.savedGroups!! }
+    }
+
+    @Test fun anotherAccountNeitherSeesNorHarmsTheGroups() {
+        val (alice, bob, id) = together()
+        val phone = bob.out().back("eve")
+        assertTrue(phone.views.isEmpty())
+        assertNull(phone.messages(id))
+        assertNull(phone.data(id))
+        assertNull(phone.syncNow())
+        assertThrows(SecurityException::class.java) { phone.test.guard!!.check("$id/config.bin") }
+        val own = phone.now { create("Eve's") }
+        // Even in the same group: each account has its own part.
+        alice.now { invite(id, "eve") }
+        phone.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        assertNull(phone.syncNow())
+        assertEquals(setOf(own, id), phone.views.map { it.id }.toSet())
+        phone.now { leave(id) }
+        assertTrue("bob's", phone.keeps(id))
+
+        // From one account to the other without signing out, and a restart in between.
+        phone.back("bob")
+        assertEquals("Family", phone.views.single().name)
+        assertNull(phone.syncNow())
+        says(alice, phone, id)
+        val again = Pond(phone.test.restarted())
+        assertEquals(listOf(id), again.views.map { it.id })
+        assertTrue(again.keeps(own))
+        again.out().back("eve")
+        assertEquals(listOf(own), again.views.map { it.id })
+        assertTrue(again.views.single().isCreator)
+    }
+
+    @Test fun theAccountIsRecognisedByItsIdWhateverTheNameItSignsInWith() {
+        val alice = Pond(TestHost(server).apply { names = mapOf("alice@example.org" to "alice", "alice" to "alice") })
+        alice.back("alice@example.org")
+        val id = alice.now { create("Family") }
+        assertNull(alice.syncNow())
+        for (name in listOf("alice", "alice@example.org", "alice")) {
+            assertEquals(name, listOf(id), alice.out().back(name).views.map { it.id })
+        }
+        // The address now belongs to someone else: the name is not enough.
+        alice.out().back("alice@example.org").out()
+        alice.test.names = mapOf("alice@example.org" to "other", "alice" to "alice")
+        alice.back("alice@example.org")
+        assertTrue(alice.views.isEmpty())
+        assertNull(alice.syncNow())
+        assertEquals(listOf(id), alice.out().back("alice").views.map { it.id })
+        // Nor is the same name on another server.
+        alice.out().signedIn(LoginFlow.Account("https://localhost:1", "alice", "new"))
+        waitFor("groups looked for") { alice.ready }
+        assertTrue(alice.views.isEmpty())
+    }
+
+    @Test fun withoutAnAnswerTheGroupsWaitAndNothingIsLost() {
+        val (_, bob, id) = together()
+        bob.out()
+        bob.test.offline = true
+        bob.signedIn(account("bob"))
+        assertEquals("offline", bob.syncNow()?.message)
+        assertFalse(bob.ready)
+        assertTrue(bob.views.isEmpty())
+        val again = Pond(bob.test.restarted().apply { offline = true })
+        assertEquals("offline", again.syncNow()?.message)
+        assertTrue(again.keeps(id))
+        // Signed out and in again before any answer.
+        again.out()
+        again.test.offline = false
+        again.back("bob")
+        assertEquals(listOf(id), again.views.map { it.id })
+        assertNull(again.syncNow())
+    }
+
+    @Test fun aServerThatShowsNothingDoesNotDeleteTheGroups() {
+        val (alice, bob, id) = together()
+        for (phone in listOf(alice, bob)) {
+            phone.test.unknown = true
+            assertEquals("account: HTTP 404", phone.syncNow()?.message)
+            assertEquals(1, phone.views.size)
+            assertEquals(1, Pond(phone.test.restarted()).views.size)
+            phone.test.unknown = false
+            assertNull(phone.syncNow())
+        }
+        says(alice, bob, id)
+    }
+
+    @Test fun aSignOutCutShortLosesNothing() {
+        val (alice, bob, id) = together()
+        // The groups are put aside, the account is still there.
+        val before = bob.test.restarted()
+        bob.out()
+        val between = Pond(bob.test.restarted().apply { savedAccount = before.savedAccount })
+        assertNull(between.syncNow())
+        assertEquals(listOf(id), between.views.map { it.id })
+        // The groups cannot be written: the last state stays.
+        between.test.fullDisk = true
+        between.out()
+        assertNull(between.test.savedAccount)
+        val again = Pond(between.test.restarted())
+        assertTrue(again.views.isEmpty())
+        again.back("bob")
+        assertNull(again.syncNow())
+        says(alice, again, id)
+    }
+
+    @Test fun whatTheVersion020WroteIsKept() {
+        val (old, o) = Server.v020()
+        val id = o.getString("id")
+        fun phone(name: String) = TestHost(old).apply {
+            savedAccount = account(name)
+            savedGroups = o.getString(name)
+        }
+        // Read as it is, without a network, then through a sign-out.
+        val alice = Pond(phone("alice").apply { offline = true })
+        assertEquals("a file", alice.data(id)!!.getString("seen"))
+        assertEquals(listOf("carol"), alice.views.single().invited)
+        val bob = Pond(phone("bob"))
+        assertEquals(1, bob.views.single().verified.size)
+        assertNull(bob.syncNow())
+        alice.out()
+        alice.test.offline = false
+        val again = Pond(alice.test.restarted()).back("alice")
+        bob.out().back("bob")
+        assertNull(again.syncNow())
+        assertNull(bob.syncNow())
+        says(again, bob, id)
+        val carol = Pond(TestHost(old)).back("carol")
+        carol.now { join(invitations().single()) }
+        assertNull(again.syncNow())
+        assertNull(carol.syncNow())
+        says(again, carol, id)
+    }
+
+    @Test fun signingOutStopsEverythingAtOnce() {
         val (alice, _, id) = together()
         val messages = alice.messages(id)!!
         var revoked: Boolean? = null
         alice.signOut { revoked = it }
         val host = alice.host as TestHost
         assertNull(host.savedAccount)
-        assertNull(host.savedGroups)
         assertNull(alice.cloud)
         assertTrue(alice.views.isEmpty())
         assertThrows(IllegalStateException::class.java) { messages.encryptApplicationMessage(ByteArray(1)) }
@@ -244,7 +509,6 @@ class PondTest {
         assertEquals(false, revoked) // no such server
         assertTrue("test: before revoke" in host.logged)
         assertEquals("signed out of 1", alice.told.last())
-        assertNull(host.savedGroups)
         // The log names nobody and gives no secret.
         assertTrue(host.logged.toString(), host.logged.none { l -> listOf("alice", "bob", "Family", "secret").any { it in l } })
     }
@@ -269,12 +533,11 @@ class PondTest {
 
         // Signed in again, maybe to another account: asked again, with the new password.
         again.signedIn(LoginFlow.Account("https://127.0.0.1:1", "alice", "new"))
-        assertFalse("not even after a restart", "userId" in next.savedGroups!!)
+        assertFalse("not even after a restart", JSONObject(next.savedGroups!!).has("userId"))
         assertNull(again.syncNow())
         assertEquals(1, next.asked)
         assertEquals(listOf("secret", "new"), next.passwords)
-        again.signOut()
-        assertNull(next.savedGroups)
+        assertEquals("Family", again.views.single().name)
     }
 
     @Test fun anAccountStoredWithoutItsIdGoesOn() {
