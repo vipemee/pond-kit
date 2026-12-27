@@ -34,6 +34,8 @@ interface Cloud {
 
     class NotFound(message: String) : IOException(message)
     class Denied(message: String) : IOException(message)
+    /** [detail] is the server's own sentence: for the user, never for a log (it may name an account). */
+    class Refused(message: String, val detail: String) : IOException(message)
 }
 
 /**
@@ -75,6 +77,13 @@ class Confinement(private val root: String, private val mounts: () -> Collection
      * gives the path as the recipient sees it ("/<group id>", or below their share folder), never the
      * owner's "<root>/<group id>". The note of the share then has to name this app and that folder.
      */
-    fun isGroupFolder(path: String): Boolean =
-        Regex("[0-9a-f]{32}").matches(path.trimEnd('/').substringAfterLast('/'))
+    fun isGroupFolder(path: String): Boolean = groupIdOf(path) != null
+
+    companion object {
+        private val GROUP_FOLDER = Regex("([0-9a-f]{32})( \\(\\d+\\))?")
+
+        /** The group id a folder is named after; the server adds " (2)" when that name was taken. */
+        fun groupIdOf(path: String): String? =
+            GROUP_FOLDER.matchEntire(path.trimEnd('/').substringAfterLast('/'))?.groupValues?.get(1)
+    }
 }

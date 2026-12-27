@@ -22,18 +22,19 @@ class MurenaCloud(
     private val login: String,
     appPassword: String,
     private val guard: Confinement,
-    timeoutMs: Long,
+    /** Read at each request: it is a user setting. */
+    private val timeoutMs: () -> Long,
     private val userAgent: String,
 ) : Cloud {
     private val base: HttpUrl = LoginFlow.normalizeServerUrl(server).toHttpUrl()
     private val auth = Credentials.basic(login, appPassword, Charsets.UTF_8)
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-        .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+
+    /** Shares the connections of [client]. */
+    private fun http(): OkHttpClient = timeoutMs().let {
+        client.newBuilder().connectTimeout(it, TimeUnit.MILLISECONDS)
+            .readTimeout(it, TimeUnit.MILLISECONDS).writeTimeout(it, TimeUnit.MILLISECONDS).build()
+    }
 
     private fun url(path: String): HttpUrl {
         guard.check(path)
@@ -44,7 +45,7 @@ class MurenaCloud(
 
     private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", auth).header("User-Agent", userAgent)
 
-    private fun <T> call(r: Request.Builder, read: (Response) -> T): T = http.newCall(r.build()).execute().use { resp ->
+    private fun <T> call(r: Request.Builder, read: (Response) -> T): T = http().newCall(r.build()).execute().use { resp ->
         // Changes, sharing calls and failures are logged; routine reads that worked are not.
         val method = resp.request.method
         if (resp.code >= 400 || method !in ROUTINE || "dav" !in resp.request.url.pathSegments) PondLog.log("http", "$method ${shortPath(resp.request.url)} -> ${resp.code}")
@@ -93,7 +94,7 @@ class MurenaCloud(
         val root = runCatching { JSONObject(resp.body!!.string()).getJSONObject("ocs") }.getOrNull() ?: fail(what, resp)
         val meta = root.getJSONObject("meta")
         if (!resp.isSuccessful || meta.optString("status") == "failure") {
-            throw IOException("$what: ${meta.optString("message", "HTTP ${resp.code}")}")
+            throw Cloud.Refused("$what: HTTP ${resp.code}", meta.optString("message"))
         }
         root
     }
@@ -126,8 +127,9 @@ class MurenaCloud(
         return ocs(request(sharing().build()).post(form), "share").getJSONObject("data").getLong("id")
     }
 
-    override fun unshare(shareId: Long) {
-        ocs(request(sharing("/$shareId").build()).delete(), "unshare")
+    override fun unshare(shareId: Long) = call(request(sharing("/$shareId").build()).delete().header("OCS-APIRequest", "true")) { resp ->
+        // 404: already revoked, which is what was wanted.
+        if (!resp.isSuccessful && resp.code != 404) fail("unshare", resp)
     }
 
     override fun received(): List<Cloud.Received> {
@@ -135,6 +137,7 @@ class MurenaCloud(
             .getJSONArray("data")
         // The server lists every share of the account: all but the app's own are dropped here, unlogged.
         val found = (0 until data.length()).map { data.getJSONObject(it) }
+            .filter { it.optInt("share_type") == 0 && it.optString("item_type", "folder") == "folder" }
             .filter { guard.isGroupFolder(it.optString("path")) && guard.isGroupFolder(it.optString("file_target")) }
             .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note")) }
         PondLog.log("state", "shares received: ${data.length()} in all, ${found.size} look like group folders")

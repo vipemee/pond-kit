@@ -73,14 +73,18 @@ class LoginFlow(timeoutMs: Long, private val userAgent: String) {
             return u.toString().trimEnd('/')
         }
 
-        /** May the sign-in window go to [host]? The server itself and its domain (single sign-on portal). */
-        fun isAllowedLoginHost(host: String?, serverHost: String): Boolean {
+        /**
+         * May the sign-in window go to [host]? The server itself and its domain (single sign-on portal),
+         * and the [extra] ones a user added: "sso.example.org", or ".example.org" for a whole domain.
+         */
+        fun isAllowedLoginHost(host: String?, serverHost: String, extra: Collection<String> = emptyList()): Boolean {
             if (host.isNullOrEmpty() || serverHost.isEmpty()) return false
             val h = host.lowercase()
             val s = serverHost.lowercase()
             val labels = s.split('.')
             val domain = if (labels.size >= 2) labels.takeLast(2).joinToString(".") else s
-            return h == s || h == domain || h.endsWith(".$domain")
+            return h == s || h == domain || h.endsWith(".$domain") ||
+                extra.any { if (it.startsWith(".")) h.endsWith(it) || h == it.drop(1) else h == it }
         }
     }
 }

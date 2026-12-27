@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app replaces a sentence by giving its own text the same name. -->
+<resources>
+    <string name="pond_groups">Groupes</string>
+    <string name="pond_sign_in">Se connecter avec Murena</string>
+    <string name="pond_server">Serveur</string>
+    <string name="pond_signed_in_as">Connecté en tant que %1$s</string>
+    <string name="pond_sign_out">Se déconnecter</string>
+    <string name="pond_create_group">Créer un groupe</string>
+    <string name="pond_group_name">Nom du groupe</string>
+    <string name="pond_invitations">Invitations</string>
+    <string name="pond_invitation_from">Invitation de %1$s</string>
+    <string name="pond_join">Rejoindre</string>
+    <string name="pond_waiting_approval">En attente de l’accord du créateur du groupe</string>
+    <string name="pond_you">vous</string>
+    <string name="pond_creator">créateur</string>
+    <string name="pond_invite">Inviter un compte Murena</string>
+    <string name="pond_invite_account">Son adresse Murena, exacte</string>
+    <string name="pond_unknown_account">Aucun compte Murena ne correspond exactement. Vérifiez l’adresse.</string>
+    <string name="pond_verify">Vérifier les membres</string>
+    <string name="pond_verify_explain">Comparez avec l’autre téléphone, en personne ou au téléphone. Mêmes nombres : personne ne s’est glissé.</string>
+    <string name="pond_check_code">Code de contrôle du groupe : %1$s</string>
+    <string name="pond_exclude">Exclure</string>
+    <string name="pond_exclude_text">Exclure %1$s ? La personne garde ce qu’elle a déjà reçu, mais ne recevra plus rien.</string>
+    <string name="pond_leave_group">Quitter le groupe</string>
+    <string name="pond_delete_group">Supprimer le groupe</string>
+    <string name="pond_sync_now">Synchroniser</string>
+    <string name="pond_sync_failed">Échec de la synchronisation : %1$s</string>
+    <string name="pond_error">Un problème est survenu : %1$s</string>
+    <string name="pond_working">En cours…</string>
+    <string name="pond_login_title">Connexion à %1$s</string>
+    <string name="pond_login_page">Page de : %1$s</string>
+    <string name="pond_login_blocked">Bloqué : %1$s</string>
+    <string name="pond_login_failed">La connexion n’a pas été approuvée.</string>
+    <string name="pond_no_invitation">Aucune invitation reçue.</string>
+    <string name="pond_invited_waiting">%1$s : invité(e), n’a pas encore accepté.</string>
+    <string name="pond_cancel">Annuler</string>
+    <string name="pond_ok">OK</string>
+    <string name="pond_sign_in_why">Nécessaire uniquement pour les groupes.</string>
+    <string name="pond_sign_in_password">L’application reçoit son propre mot de passe d’application, révocable dans les réglages de sécurité Murena. Il peut techniquement ouvrir tout votre compte ; %1$s n’utilise que son dossier %2$s et les dossiers de groupe partagés avec elle.</string>
+    <string name="pond_sign_out_text">Ce téléphone quitte ses groupes.</string>
+    <string name="pond_leave_text">Ce téléphone ne recevra plus rien du groupe.</string>
+    <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>
+    <string name="pond_invited">Invitation envoyée. La personne l’accepte dans %1$s, sous Groupes.</string>
+    <string name="pond_invited_own">C’est votre propre compte. Sur votre autre téléphone, ouvrez %1$s, puis Groupes, et acceptez l’invitation.</string>
+    <string name="pond_exclude_own">Ce téléphone utilise votre propre compte : révoquez aussi son mot de passe d’application dans les réglages de sécurité Murena.</string>
+    <string name="pond_unsent">Un changement des membres n’est pas encore envoyé. Nouvel essai à chaque synchronisation.</string>
+    <string name="pond_verified">vérifié</string>
+    <string name="pond_number_changed">Numéro de sécurité changé : %1$s. Comparez-le de nouveau avant de faire confiance à ce membre.</string>
+    <string name="pond_numbers_match">Les nombres sont identiques</string>
+    <string name="pond_close">Fermer</string>
+</resources>

@@ -65,6 +65,10 @@ class MlsKmpEngine(
     override val epoch: Long
         get() = group?.epoch ?: 0L
 
+    /** False once a commit removed this phone from the group. */
+    val isMember: Boolean
+        get() = group?.isLocalMember() ?: false
+
     @Synchronized
     override fun createGroup(groupId: String, memberId: String): CreatedGroup {
         identity = hexDecode(memberId)

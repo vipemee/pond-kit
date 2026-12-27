@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The theme of the shared screens; an app may use it for its own. -->
+    <style name="Theme.Pond" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hm_primary</item>
+        <item name="colorOnPrimary">@color/hm_on_primary</item>
+        <item name="colorPrimaryContainer">@color/hm_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/hm_on_primary_container</item>
+        <item name="colorSecondary">@color/hm_secondary</item>
+        <item name="colorSecondaryContainer">@color/hm_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/hm_on_secondary_container</item>
+        <item name="android:colorBackground">@color/hm_background</item>
+        <item name="colorSurface">@color/hm_surface</item>
+        <item name="colorSurfaceVariant">@color/hm_surface_variant</item>
+        <item name="colorOnSurface">@color/hm_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/hm_on_surface_variant</item>
+        <item name="colorOutline">@color/hm_outline</item>
+        <item name="colorError">@color/hm_error</item>
+        <item name="android:statusBarColor">@color/hm_topbar</item>
+    </style>
+</resources>
