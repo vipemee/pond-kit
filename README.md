@@ -1,13 +1,14 @@
 # pond-kit
 
-Code shared by the "Pond" apps (FrogTick, HopMap next): the Murena account and the groups, with their
+Code shared by the "Pond" apps (FrogTick, HopMap): the Murena account and the groups, with their
 screens. AGPLv3.
 
 - MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
   app's folders, group management (`Groups`).
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.
-- Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity`.
+- Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity` (sign in, or create a Murena
+  account in the same window).
 
 ## Use
 
@@ -32,7 +33,8 @@ context.pond.sync()
 context.pond.messages(groupId)?.encryptApplicationMessage(data)
 ```
 
-An app changes a sentence of the screens by defining the same `pond_...` string.
+An app changes a sentence of the screens by defining the same `pond_...` string. One that already keeps its
+account elsewhere overrides `loadAccount` and `saveAccount` of `FileStorage`.
 
 Tests: `gradle testDebugUnitTest` (several phones against an in-memory server, and the screens).
 
