@@ -139,6 +139,51 @@ class MurenaCloudTest {
         assertTrue(asked.isEmpty())
     }
 
+    private fun notes(writable: Boolean = false, folder: String = "Notes") = MurenaCloud(
+        "https://localhost:${server.port}", "ann@example.org", "secret",
+        Confinement("Pond", { listOf("Notes/shared") }) { listOf(Confinement.Folder(folder, writable)) }, { 5000L }, "test", http,
+    ).apply { knownUserId = "ann 7" }
+
+    @Test fun aReadOnlyFolderIsReadAndNeverChanged() {
+        val cloud = notes()
+        assertEquals("content", String(cloud.get("Notes/sub/a b.md")))
+        assertEquals("GET /remote.php/dav/files/ann%207/Notes/sub/a%20b.md", asked.last())
+        asked.clear()
+        // "Notes/shared" is also a mount: the read-only folder wins.
+        for (path in listOf("Notes", "Notes/a.md", "Notes/shared/a.md")) {
+            assertThrows(path, SecurityException::class.java) { cloud.put(path, ByteArray(1)) }
+            assertThrows(path, SecurityException::class.java) { cloud.mkdir(path) }
+            assertThrows(path, SecurityException::class.java) { cloud.delete(path) }
+            assertThrows(path, SecurityException::class.java) { cloud.share(path, "bob", "") }
+        }
+        assertTrue(asked.toString(), asked.isEmpty())
+        cloud.put("Pond/a", ByteArray(1))
+        assertEquals("PUT /remote.php/dav/files/ann%207/Pond/a", asked.last())
+    }
+
+    @Test fun anotherFolderIsExactAndNeverTheRoot() {
+        notes(writable = true).put("Notes/a.md", ByteArray(1))
+        asked.clear()
+        for (path in listOf("Notes2/a.md", "notes/a.md", "Notes/../Documents/a", "Documents/a")) {
+            assertThrows(path, SecurityException::class.java) { notes(writable = true).get(path) }
+        }
+        for (folder in listOf("", "/", "..", "a//b", "Documents/..")) {
+            assertThrows(folder, SecurityException::class.java) { notes(folder = folder).get("Documents/a") }
+        }
+        assertTrue(asked.isEmpty())
+        // Declaring the root again cannot make it read-only, nor anything in it.
+        notes(folder = "Pond/x").put("Pond/x/a", ByteArray(1))
+    }
+
+    @Test fun aListingGivesTheServerDate() {
+        val xml = """<d:multistatus xmlns:d="DAV:"><d:response><d:href>/f/a.md</d:href><d:propstat><d:prop>
+            <d:getlastmodified>Sun, 06 Nov 1994 08:49:37 GMT</d:getlastmodified><d:getetag>&quot;e1&quot;</d:getetag>
+            </d:prop></d:propstat></d:response><d:response><d:href>/f/b.md</d:href></d:response></d:multistatus>"""
+        val list = MurenaCloud.parseList(xml, 1)
+        assertEquals(listOf(784111777000L, 0L), list.map { it.modified })
+        assertEquals("e1", list.first().tag)
+    }
+
     @Test fun aRedirectIsNotFollowed() {
         user = MockResponse().setResponseCode(302).setHeader("Location", "https://localhost:${server.port}/elsewhere")
         cloud().get(file)

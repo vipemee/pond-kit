@@ -19,6 +19,12 @@ abstract class PondHost {
     /** Sites the sign-in window may show besides the server's own domain (see [LoginFlow.isAllowedLoginHost]). */
     open val loginExtraHosts: Collection<String> get() = emptyList()
 
+    /**
+     * Folders of the account the app uses besides [rootFolder], such as a folder of notes. The app password
+     * opens the whole account: this list is the app's own limit, so it stays exact. Read at each request.
+     */
+    open val otherFolders: List<Confinement.Folder> get() = emptyList()
+
     /** The app's own folders in each new group. */
     open val groupFolders: List<String> get() = emptyList()
     /** The app's own files about a member, as paths in the group folder: deleted when that member is excluded or leaves. */

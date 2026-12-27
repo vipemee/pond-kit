@@ -44,7 +44,8 @@ interface Cloud {
     /** Folders of this app shared with this account by others. Other shares are never returned. */
     fun received(): List<Received>
 
-    class Entry(val name: String, val tag: String, val isFolder: Boolean)
+    /** [modified] is the server's date of last change, in milliseconds since 1970; 0 when it does not tell. */
+    class Entry(val name: String, val tag: String, val isFolder: Boolean, val modified: Long = 0)
 
     /** [path] is the owner's path, [mount] where it appears here, [owner] as reported by the server. */
     class Received(val path: String, val mount: String, val owner: String, val note: String)
@@ -58,9 +59,20 @@ interface Cloud {
 /**
  * Folder confinement. A Nextcloud app password opens the whole account and cannot be limited to a
  * folder, so the app limits itself: only its own root folder, and the exact mount paths recorded for
- * the groups it joined (HopMap's earlier guard accepted any 32-hex folder name).
+ * the groups it joined (HopMap's earlier guard accepted any 32-hex folder name). An app may declare more
+ * folders of its own ([extra]), each one read-only or not.
  */
-class Confinement(private val root: String, private val mounts: () -> Collection<String>) {
+class Confinement(
+    private val root: String,
+    private val mounts: () -> Collection<String>,
+    /** Read at each check: it may be a user setting. */
+    private val extra: () -> Collection<Folder>,
+) {
+    constructor(root: String, mounts: () -> Collection<String>) : this(root, mounts, { emptyList() })
+
+    /** An own folder of the app besides its root: "Notes", or "Documents/Notes". */
+    class Folder(val path: String, val writable: Boolean = false)
+
     init {
         require(root.isNotEmpty() && '/' !in root)
     }
@@ -73,15 +85,28 @@ class Confinement(private val root: String, private val mounts: () -> Collection
 
     private fun refuse(path: String): Nothing = throw SecurityException("refused: outside the app's folders ($path)")
 
-    fun check(path: String) {
+    /**
+     * Throws unless [path] is the app's to reach, and to change when [write] is true. A folder declared
+     * read-only is never changed, whatever else would allow it: nor is a folder that holds it.
+     */
+    fun check(path: String, write: Boolean = true) {
         val segs = segments(path)
         if (segs.first() == root) return
+        val folders = extra().mapNotNull { f -> own(f.path)?.let { it to f.writable } }
+        if (write && folders.any { (own, writable) -> !writable && (starts(segs, own) || starts(own, segs)) }) refuse(path)
+        if (folders.any { (own, writable) -> starts(segs, own) && (!write || writable) }) return
         val inMount = mounts().any { m ->
             val ms = m.trim('/').split('/')
-            ms.all { it.isNotEmpty() } && segs.size >= ms.size && segs.subList(0, ms.size) == ms
+            ms.all { it.isNotEmpty() } && starts(segs, ms)
         }
         if (!inMount) refuse(path)
     }
+
+    private fun starts(path: List<String>, prefix: List<String>) = path.size >= prefix.size && path.subList(0, prefix.size) == prefix
+
+    /** The parts of an extra folder; null, which allows nothing, when it is not a plain folder beside the root. */
+    private fun own(path: String): List<String>? =
+        path.trim('/').split('/').takeIf { folderName(path) && !it.first().equals(root, ignoreCase = true) }
 
     /** Only folders below the app's own root can be shared, never the root itself. */
     fun checkShare(path: String) {
@@ -97,6 +122,10 @@ class Confinement(private val root: String, private val mounts: () -> Collection
     fun isGroupFolder(path: String): Boolean = groupIdOf(path) != null
 
     companion object {
+        /** True when [path] can name a folder: no empty part, no "." or "..", no backslash or control character. */
+        fun folderName(path: String): Boolean =
+            path.trim('/').split('/').none { it.isEmpty() || it == "." || it == ".." || '\\' in it || it.any { c -> c.code < 32 } }
+
         private val GROUP_FOLDER = Regex("([0-9a-f]{32})( \\(\\d+\\))?")
 
         /** The group id a folder is named after; the server adds " (2)" when that name was taken. */

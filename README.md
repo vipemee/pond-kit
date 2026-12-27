@@ -4,7 +4,9 @@ Code shared by the "Pond" apps (FrogTick, HopMap): the Murena account and the gr
 screens. AGPLv3.
 
 - MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
-  app's folders, group management (`Groups`).
+  app's folders (plus any other folder the app declares, read-only or not: `PondHost.otherFolders`),
+  group management (`Groups`).
+- Listings give the server's date of last change.
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.
 - Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity` (sign in, or create a Murena

@@ -11,6 +11,8 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLDecoder
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -77,8 +79,8 @@ class MurenaCloud(
         if (resp.code != 207) fail("account", resp)
     }
 
-    private fun url(path: String): HttpUrl {
-        guard.check(path)
+    private fun url(path: String, write: Boolean = false): HttpUrl {
+        guard.check(path, write)
         val b = home()
         path.trim('/').split('/').forEach { b.addPathSegment(it) }
         return b.build()
@@ -115,16 +117,16 @@ class MurenaCloud(
         }
     }
 
-    override fun put(path: String, data: ByteArray) = call(request(url(path)).put(data.toRequestBody())) { resp ->
+    override fun put(path: String, data: ByteArray) = call(request(url(path, write = true)).put(data.toRequestBody())) { resp ->
         if (resp.code == 404 || resp.code == 409) throw Cloud.NotFound("no such folder")
         if (!resp.isSuccessful) fail("put", resp)
     }
 
-    override fun mkdir(path: String) = call(request(url(path)).method("MKCOL", null)) { resp ->
+    override fun mkdir(path: String) = call(request(url(path, write = true)).method("MKCOL", null)) { resp ->
         if (resp.code != 201 && resp.code != 405) fail("mkdir", resp)
     }
 
-    override fun delete(path: String) = call(request(url(path)).delete()) { resp ->
+    override fun delete(path: String) = call(request(url(path, write = true)).delete()) { resp ->
         if (!resp.isSuccessful && resp.code != 404) fail("delete", resp)
     }
 
@@ -202,7 +204,12 @@ class MurenaCloud(
         private val RESPONSE = Regex("(?is)<(?:\\w+:)?response>(.*?)</(?:\\w+:)?response>")
         private val HREF = Regex("(?is)<(?:\\w+:)?href>([^<]+)</(?:\\w+:)?href>")
         private val ETAG = Regex("(?is)<(?:\\w+:)?getetag>([^<]+)</(?:\\w+:)?getetag>")
+        private val MODIFIED = Regex("(?is)<(?:\\w+:)?getlastmodified>([^<]+)</(?:\\w+:)?getlastmodified>")
         private val COLLECTION = Regex("(?i)<(?:\\w+:)?collection\\s*/?>")
+
+        /** "Sun, 06 Nov 1994 08:49:37 GMT"; 0 for anything else. */
+        private fun httpDate(text: String): Long =
+            runCatching { SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(text)!!.time }.getOrDefault(0)
 
         /** Children in a PROPFIND answer; [depth] is the number of path segments of the folder asked. */
         fun parseList(xml: String, depth: Int): List<Cloud.Entry> = RESPONSE.findAll(xml).mapNotNull { m ->
@@ -215,6 +222,7 @@ class MurenaCloud(
                 name = URLDecoder.decode(segs.last().replace("+", "%2B"), "UTF-8"),
                 tag = ETAG.find(block)?.groupValues?.get(1)?.replace("&quot;", "")?.trim('"', ' ') ?: "",
                 isFolder = COLLECTION.containsMatchIn(block),
+                modified = MODIFIED.find(block)?.groupValues?.get(1)?.let { httpDate(it.trim()) } ?: 0,
             )
         }.toList()
     }

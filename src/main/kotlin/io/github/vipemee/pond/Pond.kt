@@ -175,7 +175,7 @@ class Pond(val host: PondHost) {
     /** The account's files, confined to the app's folder and its groups. Null when signed out. */
     val cloud: Cloud?
         get() = synchronized(lock) {
-            connected ?: account?.let { host.connect(it, Confinement(host.rootFolder, ::mounts)).also { c -> c.knownUserId = userId } }
+            connected ?: account?.let { host.connect(it, Confinement(host.rootFolder, ::mounts) { host.otherFolders }).also { c -> c.knownUserId = userId } }
                 .also { connected = it }
         }
 
