@@ -141,7 +141,7 @@ class Groups(
     private val linkScheme: String,
     private val save: (GroupState) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
-    /** This account, to recognise an invitation for one's own other phone. */
+    /** This account's sign-in name, to recognise an invitation for one's own other phone. */
     private val login: String = "",
     /** The app's own folders, made with each group. */
     private val folders: List<String> = emptyList(),
@@ -251,8 +251,10 @@ class Groups(
         require(account.isNotBlank())
         flush(s) // a share still to be revoked must not get in the way of the new one
         val typed = account.trim()
-        val found = if (typed.equals(login, ignoreCase = true)) login else cloud.resolve(typed)
-        val own = found?.equals(login, ignoreCase = true) ?: isOwnAccount(typed, login)
+        val names = listOfNotNull(login, cloud.userId()).filter { it.isNotEmpty() }
+        fun mine(name: String) = names.any { it.equals(name, ignoreCase = true) }
+        val found = if (mine(typed)) login else cloud.resolve(typed)
+        val own = found?.let { mine(it) } ?: names.any { isOwnAccount(typed, it) }
         PondLog.log("groups", "invite: account " + if (own) "is this one" else if (found == null) "not found" else "found")
         val who = if (own) login else found ?: throw UnknownAccount(typed)
         val secret = JoinAuth.newSecret()
@@ -504,7 +506,7 @@ class Groups(
     fun delete(s: GroupState) {
         require(s.isCreator)
         cloud.delete(s.folder)
-        if (login in s.invites) runCatching { cloud.delete(ownInvite(s.groupId)) }
+        if (s.invites.values.any { it.shareId == GroupState.OWN_ACCOUNT }) runCatching { cloud.delete(ownInvite(s.groupId)) }
         forget(s)
     }
 

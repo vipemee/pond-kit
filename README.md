@@ -9,6 +9,10 @@ screens. AGPLv3.
   background service at once.
 - Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity` (sign in, or create a Murena
   account in the same window).
+- `ui.Page`, the frame of those screens, for the app's own: pulling it down syncs the groups (`onPull` to do
+  something else).
+- Files are asked under the account's id, which can differ from its sign-in name. The server is asked for it
+  once; it is kept with the groups.
 
 ## Use
 

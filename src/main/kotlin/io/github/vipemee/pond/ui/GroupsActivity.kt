@@ -24,6 +24,7 @@ class GroupsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         page = Page(this, getString(R.string.pond_groups), back = true)
+        page.onPull = ::refresh
     }
 
     override fun onStart() {
@@ -45,17 +46,19 @@ class GroupsActivity : AppCompatActivity() {
     private fun failed(e: Throwable) =
         toast(if (e is UnknownAccount) getString(R.string.pond_unknown_account) else getString(R.string.pond_error, reason(e)))
 
-    private fun refresh() {
-        if (pond.account == null) return
+    /** Syncs, then looks for invitations; [done] once both ended. */
+    private fun refresh(done: () -> Unit = {}) {
+        if (pond.account == null) return done()
         pond.sync { error ->
             error?.let { toast(getString(R.string.pond_sync_failed, reason(it))) }
-            if (pond.account == null) return@sync
+            if (pond.account == null) return@sync done()
             pond.run({ invitations() }) { r ->
                 r.onSuccess {
                     invitations = it
                     checked = true
                 }.onFailure { failed(it) }
                 render()
+                done()
             }
         }
     }

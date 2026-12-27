@@ -25,6 +25,8 @@
     <string name="pond_leave_group">Leave group</string>
     <string name="pond_delete_group">Delete group</string>
     <string name="pond_sync_now">Sync now</string>
+    <string name="pond_pull_signed_out">Nothing to update: you are not signed in to Murena.</string>
+    <string name="pond_pull_no_group">Nothing to update: you are in no group.</string>
     <string name="pond_sync_failed">Sync failed: %1$s</string>
     <string name="pond_error">Something went wrong: %1$s</string>
     <string name="pond_working">Working…</string>
