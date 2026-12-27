@@ -1,5 +1,6 @@
 package io.github.vipemee.pond
 
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,61 +8,40 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import kotlin.concurrent.thread
 
-/** A Nextcloud in memory: each account has files; a user share mounts an owner's folder. */
-private class Server {
-    val files = LinkedHashMap<String, ByteArray>() // "owner:path"
-    val folders = HashSet<String>()
-    val tags = HashMap<String, Int>()
-    var version = 0
-    class Share(val id: Long, val owner: String, val path: String, val with: String, val note: String)
-    val shares = ArrayList<Share>()
-
-    fun cloud(user: String) = object : Cloud {
-        /** Resolves a path of [user] to "owner:path", following a mount; null when not shared (any more). */
-        fun real(path: String): String {
-            val first = path.substringBefore('/')
-            if (first == "Pond") return "$user:$path"
-            val share = shares.firstOrNull { it.with == user && it.path.substringAfterLast('/') == first }
-                ?: return "nobody:$path"
-            return "${share.owner}:${share.path}${path.removePrefix(first)}"
-        }
-
-        override fun list(path: String): List<Cloud.Entry> {
-            val dir = real(path) + "/"
-            val names = (files.keys + folders).filter { it.startsWith(dir) }.map { it.removePrefix(dir).substringBefore('/') }
-            return names.distinct().map { Cloud.Entry(it, (tags[dir + it] ?: 0).toString(), dir + it in folders) }
-        }
-        override fun get(path: String) = files[real(path)] ?: throw Cloud.NotFound(path)
-        override fun put(path: String, data: ByteArray) {
-            val p = real(path)
-            if (p.startsWith("nobody:")) throw Cloud.Denied(path)
-            files[p] = data
-            tags[p] = ++version
-        }
-        override fun mkdir(path: String) { folders.add(real(path)) }
-        override fun delete(path: String) {
-            val p = real(path)
-            files.keys.removeAll { it == p || it.startsWith("$p/") }
-            folders.removeAll { it == p || it.startsWith("$p/") }
-        }
-        override fun resolve(typed: String) = typed.trim().lowercase()
-        override fun share(path: String, account: String, note: String): Long {
-            val id = (++version).toLong()
-            shares.add(Share(id, user, path, account, note))
-            return id
-        }
-        override fun unshare(shareId: Long) { shares.removeAll { it.id == shareId } }
-        override fun received() = shares.filter { it.with == user }
-            // As Nextcloud does: the recipient is told where the folder sits in their own files.
-            .map { it to it.path.substringAfterLast('/') }
-            .map { (share, name) -> Cloud.Received("/$name", name, share.owner, share.note) }
-    }
-}
-
-private class Phone(server: Server, val account: String, clock: () -> Long) {
+private class Phone(val server: Server, val account: String, val clock: () -> Long) {
     var saved: String = ""
-    val groups = Groups(server.cloud(account), "Pond", "pondtest", { saved = it.toJson().toString() }, clock)
+    var diskFull = false
+    private var lastEpoch = 0L
+    val groups = Groups(
+        server.cloud(account), "Pond", "pondtest", ::save, clock, account, listOf("pos"), { listOf("pos/$it.bin") },
+    )
+
+    /** Checks that a phone stopped just after this write could go on: the state is whole. */
+    private fun save(s: GroupState) {
+        if (diskFull) throw java.io.IOException("disk full")
+        val text = s.toJson().toString()
+        val read = GroupState.fromJson(JSONObject(text))
+        if (read.joined) {
+            val engine = MlsKmpEngine().apply { importState(read.mls) }
+            assertEquals(read.epoch, engine.epoch)
+            assertTrue(read.epoch in read.keys)
+            // A creator never records a new epoch without what the others need to follow.
+            if (read.isCreator && read.epoch > lastEpoch) assertTrue(read.outbox.any { it.path.endsWith("-c.bin") })
+        }
+        lastEpoch = read.epoch
+        saved = text
+    }
+
+    /** The app was stopped and started again: only what was saved is left. */
+    fun restart(): Pair<Phone, GroupState> = Phone(server, account, clock).let { again ->
+        again.saved = saved
+        val s = GroupState.fromJson(JSONObject(saved))
+        again.lastEpoch = s.epoch
+        again to s
+    }
 }
 
 class GroupsTest {
@@ -145,8 +125,7 @@ class GroupsTest {
     @Test fun theStateSurvivesARestart() {
         val a = alice.groups.create("Family", "alice")
         val b = join(bob, a)
-        val again = Phone(server, "bob") { t++ }
-        val restored = GroupState.fromJson(org.json.JSONObject(bob.saved))
+        val (again, restored) = bob.restart()
         join(carol, a)
         again.groups.refresh(restored)
         assertEquals(a.epoch, restored.epoch)
@@ -182,5 +161,254 @@ class GroupsTest {
         assertThrows(java.io.IOException::class.java) { LoginFlow.normalizeServerUrl("http://murena.io") }
         assertTrue(LoginFlow.isAllowedLoginHost("sso.murena.io", "murena.io"))
         assertFalse(LoginFlow.isAllowedLoginHost("murena.io.example.com", "murena.io"))
+    }
+
+    /** All phones are at the same epoch, with the same members and numbers. */
+    private fun assertTogether(a: GroupState, vararg others: GroupState) = others.forEach {
+        assertEquals(a.epoch, it.epoch)
+        assertArrayEquals(a.keys[a.epoch], it.keys[it.epoch])
+        assertEquals(a.members.map { m -> m.id }, it.members.map { m -> m.id })
+        assertEquals(a.numbers, it.numbers)
+    }
+
+    @Test fun aNetworkFailureWhileAdmittingStrandsNobody() {
+        for (writes in 0..4) {
+            val a = alice.groups.create("Family", "alice")
+            val b = join(bob, a)
+            alice.groups.invite(a, "carol")
+            val c = carol.groups.requestJoin(carol.groups.invitations(setOf()).single { it.groupId == a.groupId })
+            server.writesLeft = writes
+            // Commit, welcome, config and the request to delete: the fifth write is one too many.
+            if (writes < 4) assertThrows(IOException::class.java) { alice.groups.approve(a) } else alice.groups.approve(a)
+            // Another failure, then the app is stopped, before the network is back.
+            server.writesLeft = 0
+            if (writes < 4) assertThrows(IOException::class.java) { alice.groups.refresh(a) }
+            val (again, restored) = alice.restart()
+            server.writesLeft = Int.MAX_VALUE
+            again.groups.refresh(restored)
+            assertTrue(again.groups.approve(restored).isEmpty())
+            assertTrue(restored.outbox.isEmpty())
+            bob.groups.refresh(b)
+            carol.groups.refresh(c)
+            assertEquals(3, restored.members.size)
+            assertTogether(restored, b, c)
+            server.shares.clear()
+        }
+    }
+
+    @Test fun aNetworkFailureWhileExcludingIsFinishedLater() {
+        for (writes in 0..4) {
+            val a = alice.groups.create("Family", "alice")
+            val b = join(bob, a)
+            val c = join(carol, a)
+            bob.groups.refresh(b)
+            server.cloud("bob").put("${b.folder}/pos/${b.memberId}.bin", ByteArray(3))
+            server.writesLeft = writes
+            // Share, the app's file, commit, config.
+            if (writes < 4) assertThrows(IOException::class.java) { alice.groups.remove(a, b.memberId) } else alice.groups.remove(a, b.memberId)
+            val (again, restored) = alice.restart()
+            assertEquals(2, restored.members.size)
+            server.writesLeft = Int.MAX_VALUE
+            again.groups.refresh(restored)
+            assertTrue(restored.outbox.isEmpty())
+            assertTrue(server.shares.none { it.with == "bob" })
+            assertTrue(server.files.keys.none { it.endsWith("${b.memberId}.bin") })
+            carol.groups.refresh(c)
+            assertTogether(restored, c)
+            assertThrows(GroupGone::class.java) { bob.groups.refresh(b) }
+            server.shares.clear()
+        }
+    }
+
+    @Test fun nothingIsSentThatIsNotOnDisk() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val files = server.files.keys.toSet()
+        val epoch = a.epoch
+        alice.diskFull = true
+        assertThrows(MlsStateNotSavedException::class.java) { alice.groups.remove(a, b.memberId) }
+        assertThrows(MlsStateNotSavedException::class.java) { alice.groups.refresh(a) }
+        assertThrows(MlsStateNotSavedException::class.java) { alice.groups.messages(a).encryptApplicationMessage(ByteArray(1)) }
+        assertEquals(files, server.files.keys)
+        assertEquals(1, server.shares.size)
+        // Stopped here, the phone would still be where the others are.
+        assertEquals(epoch, alice.restart().second.epoch)
+        alice.diskFull = false
+        alice.groups.refresh(a)
+        assertThrows(GroupGone::class.java) { bob.groups.refresh(b) }
+    }
+
+    @Test fun aFileThatNeverAppliesIsDownloadedOnce() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val junk = "${b.folder}/mls/000000000000001-junk-c.bin"
+        server.cloud("bob").put(junk, "junk".toByteArray())
+        alice.groups.invite(a, "carol")
+        val c = carol.groups.requestJoin(carol.groups.invitations(emptySet()).single())
+        server.reads.clear()
+        repeat(3) {
+            bob.groups.refresh(b)
+            carol.groups.refresh(c) // bob's welcome is not hers
+        }
+        assertEquals(1, server.reads.count { it == junk })
+        assertEquals(server.reads.toSet().size, server.reads.size)
+        // It does not hide what comes next, nor another version of itself.
+        alice.groups.approve(a)
+        server.cloud("bob").put(junk, "other".toByteArray())
+        bob.groups.refresh(b)
+        carol.groups.refresh(c)
+        assertTogether(a, b, c)
+        assertEquals(2, server.reads.count { it == junk })
+    }
+
+    @Test fun anUnreadableConfigIsReadAgainOnlyAfterTheNextCommit() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        // bob rewrites the config: refused, he is not the creator.
+        val forged = bob.groups.messages(b).encryptApplicationMessage(JSONObject().put("createdBy", b.memberId).toString().toByteArray())
+        val c = join(carol, a)
+        server.cloud("bob").put("${b.folder}/config.bin", forged)
+        server.reads.clear()
+        repeat(3) { carol.groups.refresh(c) }
+        assertEquals(1, server.reads.count { it.endsWith("config.bin") })
+        assertEquals("Family", c.name)
+        alice.groups.remove(a, b.memberId)
+        carol.groups.refresh(c)
+        assertTogether(a, c)
+    }
+
+    @Test fun commitsApplyWhateverTheCreatorsClock() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        // An earlier version named its files after a clock that had gone back.
+        join(carol, a)
+        join(Phone(server, "dave") { t++ }, a)
+        val (first, second) = server.files.keys.filter { it.endsWith("-c.bin") }.sorted().takeLast(2)
+        server.files[first] = server.files.getValue(second).also { server.files[second] = server.files.getValue(first) }
+        bob.groups.refresh(b)
+        assertTogether(a, b)
+        // This one keeps them in order.
+        t = 5
+        join(Phone(server, "erin") { t++ }, a)
+        t = 1
+        alice.groups.remove(a, a.members[2].id)
+        assertEquals(server.files.keys.filter { it.endsWith("-c.bin") }, server.files.keys.filter { it.endsWith("-c.bin") }.sorted())
+        bob.groups.refresh(b)
+        assertTogether(a, b)
+    }
+
+    @Test fun oneCanInviteOnesOwnOtherPhone() {
+        val a = alice.groups.create("Family", "alice")
+        assertFalse(alice.groups.invite(a, "bob"))
+        assertTrue(alice.groups.invite(a, "Alice@murena.io"))
+        assertTrue(alice.groups.invite(a, "alice"))
+        assertThrows(UnknownAccount::class.java) { alice.groups.invite(a, "nobody") }
+        assertEquals(1, server.shares.size)
+        val second = Phone(server, "alice") { t++ }
+        assertTrue(alice.groups.invitations(setOf(a.groupId)).isEmpty())
+        val s = second.groups.requestJoin(second.groups.invitations(emptySet()).single())
+        assertEquals(listOf("alice"), alice.groups.approve(a))
+        second.groups.refresh(s)
+        assertTogether(a, s)
+        assertFalse(s.isCreator)
+        assertTrue(server.files.keys.none { "/invites/" in it })
+        // The folder stays within reach of that phone, which must notice its exclusion by itself.
+        alice.groups.remove(a, s.memberId)
+        assertThrows(GroupGone::class.java) { second.groups.refresh(s) }
+        assertFalse(a.keys[a.epoch].contentEquals(s.keys[s.epoch]))
+    }
+
+    @Test fun theInvitationOfADeletedGroupIsNotOffered() {
+        val a = alice.groups.create("Family", "alice")
+        alice.groups.invite(a, "alice")
+        server.cloud("alice").delete(a.folder)
+        assertTrue(alice.groups.invitations(emptySet()).isEmpty())
+    }
+
+    @Test fun aUsedInvitationIsNotOfferedAgain() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        bob.groups.leave(b)
+        assertEquals(1, bob.groups.invitations(emptySet()).size)
+        assertTrue(bob.groups.invitations(emptySet(), setOf(b.request)).isEmpty())
+        alice.groups.invite(a, "bob")
+        assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
+    }
+
+    @Test fun aChangedSafetyNumberIsTold() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        assertTrue(a.verified.isEmpty() && a.changed.isEmpty())
+        alice.groups.confirm(a, alice.groups.safetyNumbers(a))
+        join(carol, a)
+        val restored = alice.restart().second
+        assertEquals(setOf(b.memberId), restored.verified) // neither oneself nor who came later
+        assertTrue(restored.changed.isEmpty())
+        restored.numbers = restored.numbers + (b.memberId to "00000")
+        assertEquals(setOf(b.memberId), restored.changed)
+        assertTrue(restored.verified.isEmpty())
+    }
+
+    @Test fun theAppsOwnMessagesNameTheirSender() {
+        val a = alice.groups.create("Family", "alice")
+        assertTrue("alice:${a.folder}/pos" in server.folders)
+        val b = join(bob, a)
+        val sent = bob.groups.messages(b).encryptApplicationMessage("here".toByteArray())
+        val read = alice.groups.messages(a).decryptWithSender(sent)
+        assertEquals("here", String(read.content))
+        assertEquals(b.memberId, read.senderId)
+        val old = bob.groups.messages(b)
+        bob.groups.leave(b)
+        assertThrows(IllegalStateException::class.java) { old.encryptApplicationMessage(ByteArray(1)) }
+    }
+
+    @Test fun aServiceMayWriteWhileTheGroupChanges() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val messages = alice.groups.messages(a)
+        val sent = java.util.Collections.synchronizedList(ArrayList<ByteArray>())
+        var failure: Throwable? = null
+        val service = thread {
+            try { repeat(40) { sent.add(messages.encryptApplicationMessage("$it".toByteArray())) } } catch (e: Throwable) { failure = e }
+        }
+        val c = join(carol, a)
+        alice.groups.remove(a, c.memberId)
+        service.join()
+        assertEquals(null, failure)
+        // Each message has its own key: a state saved too late would have used one twice.
+        bob.groups.refresh(b)
+        val read = sent.map { String(bob.groups.messages(b).decryptWithSender(it).content) }
+        assertEquals((0 until 40).map { "$it" }, read)
+        assertTogether(a, b)
+        assertEquals(a.epoch, alice.restart().second.epoch)
+    }
+
+    @Test fun groupsOfBeta6GoOn() {
+        val (old, states) = Server.beta6()
+        fun phone(name: String) = Phone(old, name) { 2_000_000L + t++ } to GroupState.fromJson(states.getJSONObject(name))
+        val (alice, a) = phone("alice")
+        val (bob, b) = phone("bob")
+        val (carol, c) = phone("carol")
+        assertEquals("Family", b.name)
+        assertEquals(listOf("alice", "bob"), a.members.map { it.account })
+        alice.groups.refresh(a)
+        bob.groups.refresh(b)
+        carol.groups.refresh(c)
+        assertFalse(c.joined)
+        assertEquals(listOf("carol"), alice.groups.approve(a))
+        bob.groups.refresh(b)
+        carol.groups.refresh(c)
+        assertTogether(a, b, c)
+        alice.groups.remove(a, b.memberId)
+        carol.groups.refresh(c)
+        assertTogether(a, c)
+        assertThrows(GroupGone::class.java) { bob.groups.refresh(b) }
+    }
+
+    @Test fun extraSignInSitesAreOnlyTheOnesAdded() {
+        assertFalse(LoginFlow.isAllowedLoginHost("sso.example.org", "murena.io"))
+        assertTrue(LoginFlow.isAllowedLoginHost("sso.example.org", "murena.io", listOf("sso.example.org")))
+        assertTrue(LoginFlow.isAllowedLoginHost("a.example.org", "murena.io", listOf(".example.org")))
+        assertFalse(LoginFlow.isAllowedLoginHost("badexample.org", "murena.io", listOf(".example.org", "sso.example.org")))
     }
 }

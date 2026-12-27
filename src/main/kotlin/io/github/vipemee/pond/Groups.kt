@@ -26,15 +26,35 @@ class GroupState(
     var epoch: Long = 0,
     /** Creator only: invitee account to its join secret and share id. */
     val invites: MutableMap<String, Invite> = HashMap(),
-    /** Files of mls/ already applied, and the tag of the last config read. */
+    /** Files already applied, or that never can be (see [Groups.refresh]), and the tag of the last config read. */
     val applied: MutableSet<String> = HashSet(),
     var configTag: String = "",
     /** Joining only: the private part of the pending request. */
     var pending: ByteArray? = null,
+    /** Who asked to join: the name of that request, which tells one invitation from another. */
+    var request: String = "",
+    /** Creator only: what is still to be done on the server, in this order. */
+    val outbox: MutableList<Step> = ArrayList(),
+    /** Creator only: time given to the last commit, so that names always follow each other. */
+    var stamp: Long = 0,
+    /** Member id to safety number: the current ones, and the ones the user confirmed. */
+    var numbers: Map<String, String> = emptyMap(),
+    var confirmed: Map<String, String> = emptyMap(),
 ) {
+    /** [shareId] is [OWN_ACCOUNT] for the creator's other phone, which needs no share. */
     class Invite(val secret: String, val shareId: Long, var memberId: String? = null)
 
+    /** Writes [data] at [path], deletes [path] when there is no data, or revokes [share]. */
+    class Step(val path: String, val data: ByteArray? = null, val share: Long = 0)
+
+    /** False while the last change is only in memory. */
+    internal var saved = true
+
     val joined: Boolean get() = pending == null
+
+    /** Members whose number is the one the user confirmed, and those whose number no longer is. */
+    val verified: Set<String> get() = confirmed.filter { (id, n) -> numbers[id] == n }.keys
+    val changed: Set<String> get() = confirmed.filter { (id, n) -> id in numbers && numbers[id] != n }.keys
 
     fun toJson(): JSONObject {
         val b64 = Base64.getEncoder()
@@ -48,9 +68,17 @@ class GroupState(
                 invites.forEach { (a, i) -> o.put(a, JSONObject().put("secret", i.secret).put("shareId", i.shareId).put("memberId", i.memberId ?: "")) }
             })
             .put("applied", JSONArray(applied.sorted()))
+            .put("request", request).put("stamp", stamp)
+            .put("numbers", JSONObject(numbers as Map<*, *>)).put("confirmed", JSONObject(confirmed as Map<*, *>))
+            .put("outbox", JSONArray().also { a ->
+                outbox.forEach { a.put(JSONObject().put("path", it.path).put("data", it.data?.let { d -> b64.encodeToString(d) }).put("share", it.share)) }
+            })
     }
 
     companion object {
+        const val OWN_ACCOUNT = -1L
+
+        /** Also reads what FrogTick 0.1.0-beta1 to beta6 wrote: everything added since is optional. */
         fun fromJson(o: JSONObject): GroupState {
             val b64 = Base64.getDecoder()
             val s = GroupState(o.getString("groupId"), o.getString("memberId"), o.getBoolean("isCreator"), o.getString("folder"))
@@ -70,6 +98,16 @@ class GroupState(
             }
             val ap = o.getJSONArray("applied")
             (0 until ap.length()).forEach { s.applied.add(ap.getString(it)) }
+            s.request = o.optString("request")
+            s.stamp = o.optLong("stamp")
+            fun map(name: String): Map<String, String> =
+                o.optJSONObject(name)?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } }.orEmpty()
+            s.numbers = map("numbers")
+            s.confirmed = map("confirmed")
+            val out = o.optJSONArray("outbox") ?: JSONArray()
+            (0 until out.length()).map { out.getJSONObject(it) }.forEach {
+                s.outbox += Step(it.getString("path"), if (it.has("data")) b64.decode(it.getString("data")) else null, it.getLong("share"))
+            }
             return s
         }
     }
@@ -90,8 +128,12 @@ class GroupGone(message: String) : IOException(message)
  * authenticated by a per-invitee secret, and members compare safety numbers.
  *
  * Layout: `config.bin` (name and members, written by the creator), `keypackages/` (join requests),
- * `mls/` (welcomes and commits, applied in name order). Calls block: use a background thread, one
- * call at a time per group. [save] is called whenever the state changed and must write it at once.
+ * `mls/` (welcomes and commits, applied in name order), and the app's own [folders]. Next to the
+ * groups, `<root>/invites/<groupId>.txt` invites the other phones of the creator's own account.
+ *
+ * Calls block: use a background thread, one call at a time. Only [messages] may be used from any
+ * thread meanwhile. Every state change happens under [lock], which is never held during a network
+ * exchange; [save] is then called and must write the state at once.
  */
 class Groups(
     private val cloud: Cloud,
@@ -99,23 +141,62 @@ class Groups(
     private val linkScheme: String,
     private val save: (GroupState) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    /** This account, to recognise an invitation for one's own other phone. */
+    private val login: String = "",
+    /** The app's own folders, made with each group. */
+    private val folders: List<String> = emptyList(),
+    /** The app's own files about a member (paths in the group folder), deleted when that member is excluded or leaves. */
+    private val memberFiles: (memberId: String) -> List<String> = { emptyList() },
+    private val lock: Any = Any(),
 ) {
     private val engines = HashMap<String, MlsKmpEngine>()
+    private var changing = false
 
+    /** Only under [lock]. */
     private fun engine(s: GroupState): MlsKmpEngine = engines.getOrPut(s.groupId) {
-        MlsKmpEngine(persister = { s.mls = it; save(s) }).also { e ->
+        MlsKmpEngine(persister = { s.mls = it; if (!changing) store(s) }).also { e ->
             if (s.mls.isNotEmpty()) e.importState(s.mls)
             s.pending?.let { e.importPendingBundle(it) }
         }
     }
 
-    /** Records the key of the current epoch. */
-    private fun capture(s: GroupState) {
+    private fun store(s: GroupState) = synchronized(lock) {
+        s.saved = false
+        try {
+            save(s)
+        } catch (x: Exception) {
+            throw x as? MlsStateNotSavedException ?: MlsStateNotSavedException(x)
+        }
+        s.saved = true
+    }
+
+    /** One step of the group: all that [work] changes is saved together, or the engine goes back to where it was. */
+    private fun <T> change(s: GroupState, keep: Boolean = true, work: (MlsKmpEngine) -> T): T = synchronized(lock) {
         val e = engine(s)
+        val before = s.mls
+        changing = true
+        val result = try {
+            work(e)
+        } catch (x: Exception) {
+            if (before.isNotEmpty() && !e.exportState().contentEquals(before)) e.importState(before)
+            s.mls = before
+            throw x
+        } finally {
+            changing = false
+        }
+        if (keep) store(s)
+        result
+    }
+
+    /** Records the key and the safety numbers of the current epoch. */
+    private fun capture(s: GroupState, e: MlsKmpEngine) {
         s.mls = e.exportState()
         s.epoch = e.epoch
         s.keys[e.epoch] = e.exporterSecret("pond-files")
+        s.numbers = numbers(e)
     }
+
+    private fun numbers(e: MlsKmpEngine) = e.memberSignatureKeys().mapValues { SafetyNumbers.of(it.key, it.value) }
 
     fun create(name: String, account: String): GroupState {
         val groupId = newId()
@@ -123,56 +204,99 @@ class Groups(
         s.creatorId = s.memberId
         s.members = listOf(Member(s.memberId, account))
         // Encryption first: a folder is never created without it.
-        engine(s).createGroup(groupId, s.memberId)
-        capture(s)
+        val config = change(s, keep = false) { e ->
+            e.createGroup(groupId, s.memberId)
+            capture(s, e)
+            config(s, e)
+        }
         cloud.mkdir(root)
         cloud.mkdir(s.folder)
-        cloud.mkdir("${s.folder}/keypackages")
-        cloud.mkdir("${s.folder}/mls")
-        writeConfig(s)
-        save(s)
+        (listOf("keypackages", "mls") + folders).forEach { cloud.mkdir("${s.folder}/$it") }
+        cloud.put("${s.folder}/config.bin", config)
+        store(s)
         return s
     }
 
-    private fun writeConfig(s: GroupState) {
+    private fun config(s: GroupState, e: MlsKmpEngine): ByteArray {
         val json = JSONObject().put("name", s.name).put("createdBy", s.creatorId)
             .put("members", JSONArray().also { a -> s.members.forEach { a.put(JSONObject().put("id", it.id).put("account", it.account)) } })
-        cloud.put("${s.folder}/config.bin", engine(s).encryptApplicationMessage(json.toString().toByteArray()))
+        return e.encryptApplicationMessage(json.toString().toByteArray())
     }
 
-    /** Creator: shares the folder with [account]; the invitation travels as the note of that share. */
-    fun invite(s: GroupState, account: String) {
-        require(s.isCreator)
-        require(account.isNotBlank())
-        val who = cloud.resolve(account)
-        PondLog.log("groups", "invite: account " + if (who == null) "not found" else "found")
-        if (who == null) throw UnknownAccount(account.trim())
-        val secret = JoinAuth.newSecret()
-        val note = "$linkScheme://join#g=${s.groupId}&s=$secret"
-        s.invites[who]?.let { old -> runCatching { cloud.unshare(old.shareId) } }
-        s.invites[who] = GroupState.Invite(secret, cloud.share(s.folder, who, note))
-        PondLog.log("groups", "invite: folder shared")
-        save(s)
-    }
-
-    /** Invitations waiting for this account, groups in [known] left out. */
-    fun invitations(known: Set<String>): List<Invitation> {
-        var withoutNote = 0
-        var already = 0
-        val found = cloud.received().mapNotNull { r ->
-            val groupId = r.path.trimEnd('/').substringAfterLast('/')
-            val m = Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(r.note.trim())
-            // The note is written by the sharer: it must name the very folder it is attached to.
-            if (m == null || m.groupValues[1] != groupId) {
-                withoutNote++
-                null
-            } else if (groupId in known) {
-                already++
-                null
-            } else {
-                Invitation(groupId, m.groupValues[2], r.owner, r.mount)
+    /** Does what is left in the outbox, in order. After a failure the rest waits for the next time. */
+    private fun flush(s: GroupState) {
+        if (!s.saved) store(s) // nothing leaves before it is on disk
+        while (s.outbox.isNotEmpty()) {
+            val step = s.outbox.first()
+            when {
+                step.share != 0L -> cloud.unshare(step.share)
+                step.data != null -> cloud.put(step.path, step.data)
+                else -> cloud.delete(step.path)
+            }
+            synchronized(lock) {
+                s.outbox.removeAt(0)
+                store(s)
             }
         }
+    }
+
+    private fun ownInvite(groupId: String) = "$root/invites/$groupId.txt"
+
+    /**
+     * Creator: shares the folder with [account]; the invitation travels as the note of that share. For
+     * this very account (a second phone) it is a file in the account's own folder: true is then returned.
+     */
+    fun invite(s: GroupState, account: String): Boolean {
+        require(s.isCreator)
+        require(account.isNotBlank())
+        flush(s) // a share still to be revoked must not get in the way of the new one
+        val typed = account.trim()
+        val found = if (typed.equals(login, ignoreCase = true)) login else cloud.resolve(typed)
+        val own = found?.equals(login, ignoreCase = true) ?: isOwnAccount(typed, login)
+        PondLog.log("groups", "invite: account " + if (own) "is this one" else if (found == null) "not found" else "found")
+        val who = if (own) login else found ?: throw UnknownAccount(typed)
+        val secret = JoinAuth.newSecret()
+        val note = "$linkScheme://join#g=${s.groupId}&s=$secret"
+        val shareId = if (own) {
+            cloud.mkdir("$root/invites")
+            cloud.put(ownInvite(s.groupId), note.toByteArray())
+            GroupState.OWN_ACCOUNT
+        } else {
+            s.invites[who]?.let { old -> runCatching { cloud.unshare(old.shareId) } }
+            cloud.share(s.folder, who, note)
+        }
+        synchronized(lock) {
+            s.invites[who] = GroupState.Invite(secret, shareId)
+            store(s)
+        }
+        PondLog.log("groups", "invite: sent")
+        return own
+    }
+
+    /** Invitations waiting for this account; groups in [known], and those that became a request in [used], are left out. */
+    fun invitations(known: Set<String>, used: Set<String> = emptySet()): List<Invitation> {
+        var withoutNote = 0
+        var already = 0
+        fun read(note: String, groupId: String?, inviter: String, folder: String): Invitation? {
+            val m = Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(note.trim())
+            // The note is written by the sharer: it must name the very folder it is attached to.
+            if (m == null || groupId == null || m.groupValues[1] != groupId) {
+                withoutNote++
+                return null
+            }
+            if (groupId in known || requestName(m.groupValues[2]) in used) {
+                already++
+                return null
+            }
+            return Invitation(groupId, m.groupValues[2], inviter, folder)
+        }
+        val received = cloud.received().mapNotNull { read(it.note, Confinement.groupIdOf(it.path), it.owner, it.mount) }
+        // Left by this account's other phone.
+        val own = cloud.list("$root/invites").map { it.name.removeSuffix(".txt") }
+            .filter { it !in known && Confinement.groupIdOf(it) == it }
+            .mapNotNull { read(String(cloud.get(ownInvite(it))), it, login, "$root/$it") }
+            .filter { cloud.list(it.folder).isNotEmpty() } // else the group is gone
+        val found = (received + own).distinctBy { it.groupId }
         PondLog.log("state", "invitations: ${found.size} waiting, $already already known, $withoutNote without this app's invitation note")
         return found
     }
@@ -183,14 +307,15 @@ class Groups(
 
     /** Invitee accepts: publishes an authenticated join request and waits for the creator. */
     fun requestJoin(invitation: Invitation): GroupState {
-        val s = GroupState(invitation.groupId, newId(), false, invitation.folder)
-        val e = MlsKmpEngine(persister = { s.mls = it; if (s.joined) save(s) })
-        engines[s.groupId] = e
-        val keyPackage = e.prepareJoin(s.memberId)
-        s.pending = e.exportPendingBundle()
         val name = requestName(invitation.secret)
+        val s = GroupState(invitation.groupId, newId(), false, invitation.folder, request = name)
+        val keyPackage = synchronized(lock) {
+            engines.remove(s.groupId)
+            val e = engine(s)
+            e.prepareJoin(s.memberId).also { s.pending = e.exportPendingBundle() }
+        }
         cloud.put("${s.folder}/keypackages/$name.bin", JoinAuth.seal(invitation.secret, s.groupId, name, keyPackage))
-        save(s)
+        store(s)
         PondLog.log("groups", "join request sent, waiting for the creator")
         return s
     }
@@ -198,6 +323,7 @@ class Groups(
     /** Creator: admits the join requests that carry their invitee's secret. Returns the accounts admitted. */
     fun approve(s: GroupState): List<String> {
         require(s.isCreator)
+        flush(s)
         val waiting = cloud.list("${s.folder}/keypackages").map { it.name }.toSet()
         val admitted = ArrayList<String>()
         val pending = s.invites.values.count { it.memberId == null }
@@ -211,141 +337,223 @@ class Groups(
                 PondLog.log("Groups", "join request refused: not authenticated")
                 continue
             }
-            val e = engine(s)
-            val before = e.memberIds().toSet()
-            val result = e.addMember(keyPackage)
-            val memberId = e.memberIds().first { it !in before }
-            capture(s)
-            invite.memberId = memberId
-            s.members = s.members + Member(memberId, account)
-            save(s)
-            val stamp = stamp()
-            cloud.put("${s.folder}/mls/$stamp-c.bin", result.commit)
-            cloud.put("${s.folder}/mls/$stamp-w.bin", result.welcome)
-            writeConfig(s)
-            cloud.delete(path)
+            val done = attempt("join request") {
+                change(s) { e ->
+                    val before = e.memberIds().toSet()
+                    val result = e.addMember(keyPackage)
+                    val memberId = e.memberIds().single { it !in before }
+                    capture(s, e)
+                    invite.memberId = memberId
+                    s.members = s.members + Member(memberId, account)
+                    val base = "${s.folder}/mls/${stamp(s)}"
+                    s.outbox += GroupState.Step("$base-c.bin", result.commit)
+                    s.outbox += GroupState.Step("$base-w.bin", result.welcome)
+                    s.outbox += GroupState.Step("${s.folder}/config.bin", config(s, e))
+                    s.outbox += GroupState.Step(path)
+                    if (invite.shareId == GroupState.OWN_ACCOUNT) s.outbox += GroupState.Step(ownInvite(s.groupId))
+                }
+            }
+            if (!done) continue
             admitted.add(account)
             PondLog.log("groups", "member admitted")
+            flush(s)
         }
         return admitted
     }
 
-    private fun stamp() = "%015d-%s".format(now(), newId().take(8))
+    /** Members apply commits in name order: a clock set back must not change that order. */
+    private fun stamp(s: GroupState): String {
+        s.stamp = maxOf(now(), s.stamp + 1)
+        return "%015d-%s".format(s.stamp, newId().take(8))
+    }
+
+    /** False when [work] is refused for good. A network or storage failure is thrown: it can be tried again. */
+    private fun attempt(what: String, work: () -> Unit): Boolean = try {
+        work()
+        true
+    } catch (x: IOException) {
+        throw x
+    } catch (x: MlsStateNotSavedException) {
+        throw x
+    } catch (x: Exception) {
+        PondLog.log("Groups", "$what not applicable: ${x.javaClass.simpleName}")
+        false
+    }
+
+    /** How a file that can never be applied is remembered: rewritten, it is another file. */
+    private fun mark(e: Cloud.Entry) = "${e.name} ${e.tag}"
+
+    private fun ignore(s: GroupState, marks: List<String>) {
+        if (marks.isEmpty()) return
+        synchronized(lock) {
+            s.applied.addAll(marks)
+            store(s)
+        }
+    }
 
     /**
-     * Brings a phone up to date: finishes a pending join, applies commits and reads the config.
-     * Throws [GroupGone] when the folder is no longer there for this account.
+     * Brings a phone up to date: finishes a pending join, applies commits and reads the config; for the
+     * creator, sends what could not be sent before. Throws [GroupGone] when the folder is no longer there
+     * for this account, or this phone was excluded.
      */
     fun refresh(s: GroupState) {
         val messages = cloud.list("${s.folder}/mls").filter { !it.isFolder && it.name.endsWith(".bin") }.sortedBy { it.name }
         if (messages.isEmpty() && cloud.list(s.folder).isEmpty()) throw GroupGone("the group folder is gone")
-        if (s.isCreator) return // the creator wrote every commit and already applied it
-        if (!s.joined) {
-            if (!completeJoin(s, messages)) return
-        }
-        val e = engine(s)
-        // In name order, which is time order; old or foreign messages simply do not apply.
-        for (m in messages) {
-            if (m.name in s.applied || !m.name.endsWith("-c.bin")) continue
-            try {
-                e.processRelayedMessage(cloud.get("${s.folder}/mls/${m.name}"))
-                capture(s)
-                s.applied.add(m.name)
-                save(s)
-            } catch (x: IOException) {
-                throw x
-            } catch (x: Exception) {
-                PondLog.log("Groups", "group message not applicable: ${x.javaClass.simpleName}")
-            }
-        }
+        if (s.isCreator) return flush(s) // the creator wrote every commit and already applied it
+        if (!s.joined && !completeJoin(s, messages)) return
+        applyCommits(s, messages)
+        if (synchronized(lock) { !engine(s).isMember }) throw GroupGone("excluded from the group")
         readConfig(s)
     }
 
-    private fun completeJoin(s: GroupState, messages: List<Cloud.Entry>): Boolean {
-        val e = engine(s)
-        for (m in messages.filter { it.name.endsWith("-w.bin") }.reversed()) {
-            try {
-                e.joinGroup(cloud.get("${s.folder}/mls/${m.name}"), expectedGroupId = s.groupId)
-            } catch (x: IOException) {
-                throw x
-            } catch (x: Exception) {
-                continue // a welcome for someone else
+    /** In name order, which is time order. Each file is downloaded once, whether it applies or not. */
+    private fun applyCommits(s: GroupState, messages: List<Cloud.Entry>) {
+        val left = LinkedHashMap<Cloud.Entry, ByteArray>()
+        fun apply(m: Cloud.Entry, data: ByteArray) = attempt("group message") {
+            change(s) { e ->
+                e.processRelayedMessage(data)
+                if (e.isMember) capture(s, e)
+                s.applied.add(m.name)
             }
-            s.pending = null
-            capture(s)
-            PondLog.log("groups", "joined the group")
-            // Commits up to this welcome are part of the state it gave.
-            val upTo = m.name.removeSuffix("-w.bin")
-            s.applied.addAll(messages.map { it.name }.filter { it.substringBeforeLast('-') <= upTo })
-            save(s)
-            return true
         }
+        for (m in messages) {
+            if (!m.name.endsWith("-c.bin") || m.name in s.applied || mark(m) in s.applied) continue
+            val data = cloud.get("${s.folder}/mls/${m.name}")
+            if (!apply(m, data)) left[m] = data
+        }
+        // A creator whose clock went back misnamed them: they apply once the others did.
+        while (left.entries.removeAll { (m, data) -> apply(m, data) }) Unit
+        ignore(s, left.keys.map { mark(it) })
+    }
+
+    private fun completeJoin(s: GroupState, messages: List<Cloud.Entry>): Boolean {
+        val others = ArrayList<String>()
+        for (m in messages.filter { it.name.endsWith("-w.bin") && mark(it) !in s.applied }.reversed()) {
+            val welcome = cloud.get("${s.folder}/mls/${m.name}")
+            val joined = attempt("welcome") {
+                change(s) { e ->
+                    e.joinGroup(welcome, expectedGroupId = s.groupId)
+                    capture(s, e)
+                    s.pending = null
+                    // Commits up to this welcome are part of the state it gave.
+                    val upTo = m.name.removeSuffix("-w.bin")
+                    s.applied.addAll(messages.map { it.name }.filter { it.substringBeforeLast('-') <= upTo })
+                }
+            }
+            if (joined) {
+                PondLog.log("groups", "joined the group")
+                return true
+            }
+            others.add(mark(m)) // a welcome for someone else
+        }
+        ignore(s, others)
         return false
     }
 
     /** Only the creator may write the config: the MLS sender is checked. */
     private fun readConfig(s: GroupState) {
         val entry = cloud.list(s.folder).firstOrNull { it.name == "config.bin" } ?: return
-        if (entry.tag == s.configTag) return
-        try {
-            val dec = engine(s).decryptWithSender(cloud.get("${s.folder}/config.bin"))
-            val o = JSONObject(String(dec.content))
-            val creator = o.getString("createdBy")
-            // The creator founded the group, so sits first in the MLS tree: a member cannot pass for them.
-            if (dec.senderId != creator || creator != engine(s).memberIds().firstOrNull()) {
-                throw SecurityException("config not written by the group creator")
+        // Not readable at this epoch: it may become so after the next commit, not before.
+        val unreadable = "${mark(entry)} ${s.epoch}"
+        if (entry.tag == s.configTag || unreadable in s.applied) return
+        val data = cloud.get("${s.folder}/config.bin")
+        val read = attempt("config") {
+            change(s) { e ->
+                val dec = e.decryptWithSender(data)
+                val o = JSONObject(String(dec.content))
+                val creator = o.getString("createdBy")
+                // The creator founded the group, so sits first in the MLS tree: a member cannot pass for them.
+                if (dec.senderId != creator || creator != e.memberIds().firstOrNull()) {
+                    throw SecurityException("config not written by the group creator")
+                }
+                val name = o.getString("name")
+                val a = o.getJSONArray("members")
+                s.members = (0 until a.length()).map { a.getJSONObject(it) }.map { Member(it.getString("id"), it.getString("account")) }
+                s.name = name
+                s.creatorId = creator
+                s.configTag = entry.tag
             }
-            s.creatorId = creator
-            s.name = o.getString("name")
-            val a = o.getJSONArray("members")
-            s.members = (0 until a.length()).map { a.getJSONObject(it) }.map { Member(it.getString("id"), it.getString("account")) }
-            s.configTag = entry.tag
-            save(s)
-        } catch (x: IOException) {
-            throw x
-        } catch (x: Exception) {
-            PondLog.log("Groups", "config not readable: ${x.javaClass.simpleName}")
         }
+        if (!read) ignore(s, listOf(unreadable))
     }
 
     /**
      * Creator: excludes a member. New key first, then the share is revoked, so that the excluded
-     * phone can neither read what comes next nor reach the folder.
+     * phone can neither read what comes next nor reach the folder. Recorded at once: what the network
+     * prevents now is done at the next [refresh].
      */
     fun remove(s: GroupState, memberId: String) {
         require(s.isCreator && memberId != s.memberId)
-        val commit = engine(s).removeMember(memberId)
-        capture(s)
-        val invite = s.invites.entries.firstOrNull { it.value.memberId == memberId }
-        s.members = s.members.filter { it.id != memberId }
-        save(s)
-        if (invite != null) {
-            cloud.unshare(invite.value.shareId)
-            s.invites.remove(invite.key)
-            save(s)
+        change(s) { e ->
+            val commit = e.removeMember(memberId)
+            capture(s, e)
+            val account = s.members.firstOrNull { it.id == memberId }?.account
+            s.members = s.members.filter { it.id != memberId }
+            // The share is for the account: it stays while another phone of that account is a member.
+            val invite = if (s.members.any { it.account == account }) null else s.invites.remove(account)
+            if (invite?.shareId == GroupState.OWN_ACCOUNT) s.outbox += GroupState.Step(ownInvite(s.groupId))
+            else if (invite != null) s.outbox += GroupState.Step("", share = invite.shareId)
+            memberFiles(memberId).forEach { s.outbox += GroupState.Step("${s.folder}/$it") }
+            s.outbox += GroupState.Step("${s.folder}/mls/${stamp(s)}-c.bin", commit)
+            s.outbox += GroupState.Step("${s.folder}/config.bin", config(s, e))
         }
-        cloud.put("${s.folder}/mls/${stamp()}-c.bin", commit)
-        writeConfig(s)
+        flush(s)
     }
 
     /** Creator only: the folder and everything in it, for everyone. */
     fun delete(s: GroupState) {
         require(s.isCreator)
         cloud.delete(s.folder)
-        engines.remove(s.groupId)
+        if (login in s.invites) runCatching { cloud.delete(ownInvite(s.groupId)) }
+        forget(s)
     }
 
+    /** Member: takes this phone's own files away, as far as the network allows, and forgets the group. */
+    fun leave(s: GroupState) {
+        val request = if (s.joined || s.request.isEmpty()) emptyList() else listOf("keypackages/${s.request}.bin")
+        (request + memberFiles(s.memberId)).forEach { runCatching { cloud.delete("${s.folder}/$it") } }
+        forget(s)
+    }
+
+    /** From here on, the [messages] given for this group are refused. */
     fun forget(s: GroupState) {
-        engines.remove(s.groupId)
+        synchronized(lock) { engines.remove(s.groupId) }
+    }
+
+    /** The group's messages for the app's own files, from any thread. Each call saves the state before it returns. */
+    fun messages(s: GroupState): GroupMessages {
+        val e = synchronized(lock) { engine(s) }
+        return object : GroupMessages {
+            private fun <T> use(work: () -> T): T = synchronized(lock) {
+                check(engines[s.groupId] === e) { "no longer in this group" }
+                work()
+            }
+            override val groupId = s.groupId
+            override val epoch get() = use { e.epoch }
+            override fun memberIds() = use { e.memberIds() }
+            override fun encryptApplicationMessage(plaintext: ByteArray) = use { e.encryptApplicationMessage(plaintext) }
+            override fun decryptWithSender(ciphertext: ByteArray) = use { e.decryptWithSender(ciphertext) }
+        }
     }
 
     /** member id to safety number, to be compared by two people. */
-    fun safetyNumbers(s: GroupState): Map<String, String> =
-        engine(s).memberSignatureKeys().mapValues { SafetyNumbers.of(it.key, it.value) }
+    fun safetyNumbers(s: GroupState): Map<String, String> = synchronized(lock) { numbers(engine(s)) }
 
-    fun checkCode(s: GroupState): String? = engine(s).epochAuthenticator()?.let { SafetyNumbers.groupCheckCode(it) }
+    /** The user compared the [shown] numbers: remembered, so that a later change is told. */
+    fun confirm(s: GroupState, shown: Map<String, String>) = synchronized(lock) {
+        s.confirmed = s.confirmed + (shown - s.memberId)
+        s.numbers = safetyNumbers(s)
+        store(s)
+    }
+
+    fun checkCode(s: GroupState): String? =
+        synchronized(lock) { engine(s).epochAuthenticator() }?.let { SafetyNumbers.groupCheckCode(it) }
 
     companion object {
         fun newId(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+        /** [typed] is this account's login, or its address. Only asked once no other account matches. */
+        fun isOwnAccount(typed: String, login: String): Boolean = login.isNotEmpty() &&
+            (typed.equals(login, ignoreCase = true) || '@' !in login && '@' in typed && typed.substringBefore('@').equals(login, ignoreCase = true))
     }
 }

@@ -1,9 +1,39 @@
 # pond-kit
 
-Code shared by the "Pond" apps (FrogTick, later HopMap), taken from HopMap: MLS encryption, safety
-numbers, authenticated join requests, Murena sign-in, a Nextcloud client confined to the app's
-folders, and group management. AGPLv3.
+Code shared by the "Pond" apps (FrogTick, HopMap next): the Murena account and the groups, with their
+screens. AGPLv3.
 
-Tests: `gradle testDebugUnitTest` (two or three phones against an in-memory server).
+- MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
+  app's folders, group management (`Groups`).
+- `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
+  background service at once.
+- Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity`.
+
+## Use
+
+```kotlin
+class MyApp : Application(), PondOwner {
+    override val pond by lazy { Pond(MyHost(this)) }
+}
+
+class MyHost(context: Context) : PondHost() {
+    override val rootFolder = "MyApp"
+    override val linkScheme = "myapp"
+    override val userAgent = "MyApp/1.0 (Android)"
+    override val storage = FileStorage(context, "myapp-files")
+    override val httpTimeoutMs get() = 30_000L
+    override val loginPollMs get() = 2_000L
+    override val loginAttempts get() = 300
+    // Optional: own folders and files, rows in a group's card, joined, memberAdmitted, groupGone, syncWork...
+}
+
+startActivity(Intent(context, GroupsActivity::class.java))
+context.pond.sync()
+context.pond.messages(groupId)?.encryptApplicationMessage(data)
+```
+
+An app changes a sentence of the screens by defining the same `pond_...` string.
+
+Tests: `gradle testDebugUnitTest` (several phones against an in-memory server, and the screens).
 
 Not checked against a real Murena server yet.
