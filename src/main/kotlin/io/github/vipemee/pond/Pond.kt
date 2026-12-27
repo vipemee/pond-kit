@@ -233,6 +233,9 @@ class Pond(val host: PondHost) {
     inner class Session internal constructor(private val service: Groups) {
         val cloud: Cloud get() = this@Pond.cloud ?: throw IllegalStateException("not signed in")
 
+        /** The same for each sign-in to one account, whatever the name typed. Not for a log. */
+        val accountKey: String get() = account!!.let { "${it.server} ${cloud.userId() ?: it.login}".lowercase() }
+
         private fun state(id: String) = synchronized(lock) { groups[id] } ?: throw GroupGone("no such group")
 
         /** Returns the group's id. */
@@ -321,6 +324,9 @@ class Pond(val host: PondHost) {
         }
     }
 
+    /** Signed in, but in no group, and the app has nothing of its own to sync. */
+    val nothingToSync: Boolean get() = ready && views.isEmpty() && !host.syncsWithoutGroup
+
     private var syncing = false
     private var again = false
     private val waiting = ArrayList<(Throwable?) -> Unit>()
@@ -335,7 +341,7 @@ class Pond(val host: PondHost) {
             main.post { sync(done) }
             return
         }
-        if (account == null || ready && views.isEmpty()) return done(null)
+        if (account == null || nothingToSync) return done(null)
         waiting.add(done)
         if (syncing) {
             again = true
@@ -372,6 +378,9 @@ class Pond(val host: PondHost) {
                 }
             }
             step { failure = refreshAll { work?.exchange(this, it) } }
+            val ofGroups = failure
+            step { work?.own(this) }
+            failure = ofGroups ?: failure
             main.post {
                 if (account !== a) return@post finished(served, null) // signed out meanwhile
                 work?.merge()
