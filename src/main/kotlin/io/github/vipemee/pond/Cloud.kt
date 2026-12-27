@@ -44,6 +44,12 @@ interface Cloud {
      * someone may have shared a folder named like the app's. What does not exist yet is fine.
      */
     fun checkOwn(path: String): Unit = throw UnsupportedOperationException()
+    /**
+     * Moves a file or folder of the app's own, never over something that is there: [Changed] then. [NotFound]
+     * when [from] is gone, or the folder [to] should be in.
+     */
+    fun move(from: String, to: String): Unit = throw UnsupportedOperationException()
+
     /** No error when it already exists. */
     fun mkdir(path: String)
     /** Recursive; no error when absent. */

@@ -161,6 +161,18 @@ class MurenaCloud(
         }
     }
 
+    override fun move(from: String, to: String) {
+        // Both ends are checked before anything goes out: the source disappears, the destination appears.
+        val source = url(from, write = true)
+        val destination = url(to, write = true)
+        val request = request(source).method("MOVE", null).header("Destination", destination.toString()).header("Overwrite", "F")
+        call(request) { resp ->
+            if (resp.code == 412) throw Cloud.Changed()
+            if (resp.code == 404 || resp.code == 409) throw Cloud.NotFound("nothing to move, or no such folder")
+            if (resp.code != 201 && resp.code != 204) fail("move", resp)
+        }
+    }
+
     override fun mkdir(path: String) = call(request(url(path, write = true)).method("MKCOL", null)) { resp ->
         if (resp.code != 201 && resp.code != 405) fail("mkdir", resp)
     }

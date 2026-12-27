@@ -155,6 +155,8 @@ class MurenaCloudTest {
             assertThrows(path, SecurityException::class.java) { cloud.putIf(path, ByteArray(1), null) }
             assertThrows(path, SecurityException::class.java) { cloud.mkdir(path) }
             assertThrows(path, SecurityException::class.java) { cloud.delete(path) }
+            assertThrows(path, SecurityException::class.java) { cloud.move(path, "Pond/trash") }
+            assertThrows(path, SecurityException::class.java) { cloud.move("Pond/a", path) }
             assertThrows(path, SecurityException::class.java) { cloud.share(path, "bob", "") }
         }
         assertTrue(asked.toString(), asked.isEmpty())
@@ -227,6 +229,28 @@ class MurenaCloudTest {
             override fun dispatch(request: RecordedRequest) = if ("cloud/user" in request.path!!) user else MockResponse().setResponseCode(503)
         }
         assertThrows(IOException::class.java) { cloud().checkOwn("Pond/backup/a.json") }
+    }
+
+    @Test fun aMoveNamesBothEndsAndReplacesNothing() {
+        val seen = ArrayList<String>()
+        var code = 201
+        answering({ null }, { request ->
+            seen.add("${request.method} ${request.getHeader("Destination")} ${request.getHeader("Overwrite")}")
+            MockResponse().setResponseCode(code)
+        })
+        val cloud = cloud()
+        cloud.move(file, "Pond/trash/a b")
+        assertEquals("MOVE https://localhost:${server.port}/remote.php/dav/files/ann%207/Pond/trash/a%20b F", seen.single())
+        code = 412
+        assertThrows(Cloud.Changed::class.java) { cloud.move(file, "Pond/b") }
+        code = 409
+        assertThrows(Cloud.NotFound::class.java) { cloud.move(file, "Pond/b") }
+        code = 500
+        assertThrows(IOException::class.java) { cloud.move(file, "Pond/b") }
+        seen.clear()
+        assertThrows(SecurityException::class.java) { cloud.move(file, "Documents/a") }
+        assertThrows(SecurityException::class.java) { cloud.move("Documents/a", file) }
+        assertTrue(seen.isEmpty())
     }
 
     @Test fun aFileIsOnlyReplacedInTheVersionThatWasRead() {
