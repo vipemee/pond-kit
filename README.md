@@ -9,8 +9,9 @@ screens. AGPLv3.
 - Listings give the server's date of last change.
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.
-- Screens, in English and French: `ui.GroupsActivity`, `ui.LoginActivity` (sign in, or create a Murena
-  account in the same window).
+- Screens, in English and French: `ui.GroupsActivity`, the "Account and groups" screen of every app (the account
+  with sign in and out, then the groups), and `ui.LoginActivity` (sign in, or create a Murena account in the same
+  window).
 - `ui.Page`, the frame of those screens, for the app's own: pulling it down syncs the groups (`onPull` to do
   something else).
 - Files are asked under the account's id, which can differ from its sign-in name. The server is asked for it
@@ -42,7 +43,7 @@ class MyHost(context: Context) : PondHost() {
     // Optional: own folders and files, rows in a group's card, joined, memberAdmitted, groupGone, syncWork...
 }
 
-startActivity(Intent(context, GroupsActivity::class.java))
+startActivity(Intent(context, GroupsActivity::class.java)) // label the menu entry R.string.pond_groups
 context.pond.sync()
 context.pond.messages(groupId)?.encryptApplicationMessage(data)
 ```

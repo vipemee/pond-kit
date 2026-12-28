@@ -58,7 +58,7 @@ abstract class PondHost {
     open val syncsWithoutGroup: Boolean get() = false
     /** In the user's words, for the screens; null to show the error's own. */
     open fun explain(e: Throwable): String? = null
-    /** The app's own rows in a group's card on the groups screen. */
+    /** The app's own rows in a group's card on the Account and groups screen. */
     open fun groupRows(activity: Activity, group: GroupView): List<View> = emptyList()
 }
 

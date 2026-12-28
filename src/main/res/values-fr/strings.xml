@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- An app replaces a sentence by giving its own text the same name. -->
 <resources>
-    <string name="pond_groups">Groupes</string>
+    <string name="pond_groups">Compte et groupes</string>
+    <string name="pond_account">Compte</string>
+    <string name="pond_groups_heading">Groupes</string>
     <string name="pond_sign_in">Se connecter avec Murena</string>
     <string name="pond_server">Serveur</string>
     <string name="pond_signed_in_as">Connecté en tant que %1$s</string>
@@ -44,8 +46,8 @@
     <string name="pond_sign_out_text">Vos groupes restent sur ce téléphone, chiffrés et en pause : ils reviennent quand vous vous reconnectez au même compte sur ce téléphone. Pour quitter un groupe définitivement, quittez-le avant de vous déconnecter.</string>
     <string name="pond_leave_text">Ce téléphone ne recevra plus rien du groupe.</string>
     <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>
-    <string name="pond_invited">Invitation envoyée. La personne l’accepte dans %1$s, sous Groupes.</string>
-    <string name="pond_invited_own">C’est votre propre compte. Sur votre autre téléphone, ouvrez %1$s, puis Groupes, et acceptez l’invitation.</string>
+    <string name="pond_invited">Invitation envoyée. La personne l’accepte dans %1$s, sous Compte et groupes.</string>
+    <string name="pond_invited_own">C’est votre propre compte. Sur votre autre téléphone, ouvrez %1$s, puis Compte et groupes, et acceptez l’invitation.</string>
     <string name="pond_exclude_own">Ce téléphone utilise votre propre compte : révoquez aussi son mot de passe d’application dans les réglages de sécurité Murena.</string>
     <string name="pond_unsent">Un changement des membres n’est pas encore envoyé. Nouvel essai à chaque synchronisation.</string>
     <string name="pond_verified">vérifié</string>

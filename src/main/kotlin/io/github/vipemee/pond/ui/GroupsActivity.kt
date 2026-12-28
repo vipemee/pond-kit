@@ -12,7 +12,11 @@ import io.github.vipemee.pond.R
 import io.github.vipemee.pond.UnknownAccount
 import io.github.vipemee.pond.pond
 
-/** Account, groups, invitations and members. */
+/**
+ * "Account and groups", the same in every app: the account (sign in and out), then the groups, invitations and
+ * members. An app words the account's sentences with strings of the same name, and adds its own rows to a
+ * group's card with [io.github.vipemee.pond.PondHost.groupRows].
+ */
 class GroupsActivity : AppCompatActivity() {
     private lateinit var page: Page
     private var invitations: List<Invitation> = emptyList()
@@ -75,12 +79,22 @@ class GroupsActivity : AppCompatActivity() {
     private fun render() {
         page.clear()
         val account = pond.account
+        page.heading(getString(R.string.pond_account))
         if (account == null) {
             page.note(getString(R.string.pond_sign_in_why) + "\n\n" + getString(R.string.pond_sign_in_password, appName, pond.host.rootFolder))
             page.button(getString(R.string.pond_sign_in)) { LoginActivity.ask(this) }
             return
         }
         page.note(getString(R.string.pond_signed_in_as, account.login))
+        page.button(getString(R.string.pond_sign_out), outlined = true) {
+            confirm(getString(R.string.pond_sign_out_text), getString(R.string.pond_sign_out)) {
+                invitations = emptyList()
+                checked = false
+                val words = applicationContext
+                pond.signOut { revoked -> if (!revoked) Toast.makeText(words, words.getString(R.string.pond_not_revoked), Toast.LENGTH_LONG).show() }
+            }
+        }
+        page.heading(getString(R.string.pond_groups_heading))
         if (!pond.ready) page.note(getString(R.string.pond_identifying))
         if (invitations.isNotEmpty()) {
             page.heading(getString(R.string.pond_invitations))
@@ -99,14 +113,6 @@ class GroupsActivity : AppCompatActivity() {
             }
         }
         page.button(getString(R.string.pond_sync_now), outlined = true) { refresh() }
-        page.button(getString(R.string.pond_sign_out), outlined = true) {
-            confirm(getString(R.string.pond_sign_out_text), getString(R.string.pond_sign_out)) {
-                invitations = emptyList()
-                checked = false
-                val words = applicationContext
-                pond.signOut { revoked -> if (!revoked) Toast.makeText(words, words.getString(R.string.pond_not_revoked), Toast.LENGTH_LONG).show() }
-            }
-        }
     }
 
     private fun group(g: GroupView) {
