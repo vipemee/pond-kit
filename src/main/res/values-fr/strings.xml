@@ -42,7 +42,7 @@
     <string name="pond_cancel">Annuler</string>
     <string name="pond_ok">OK</string>
     <string name="pond_sign_in_why">Nécessaire uniquement pour les groupes.</string>
-    <string name="pond_sign_in_password">L’application reçoit son propre mot de passe d’application, révocable dans les réglages de sécurité Murena. Il peut techniquement ouvrir tout votre compte ; %1$s n’utilise que son dossier %2$s et les dossiers de groupe partagés avec elle.</string>
+    <string name="pond_sign_in_password">L’application reçoit son propre mot de passe d’application, révocable dans les réglages de sécurité Murena. Il peut techniquement ouvrir tout votre compte ; %1$s n’utilise que son dossier %2$s et les dossiers de groupe partagés avec elle.\n\nCela ne concerne que votre téléphone et votre compte : les membres d’un groupe ne reçoivent jamais cet accès. Ils n’ont accès qu’au dossier partagé avec ce groupe.</string>
     <string name="pond_sign_out_text">Vos groupes restent sur ce téléphone, chiffrés et en pause : ils reviennent quand vous vous reconnectez au même compte sur ce téléphone. Pour quitter un groupe définitivement, quittez-le avant de vous déconnecter.</string>
     <string name="pond_leave_text">Ce téléphone ne recevra plus rien du groupe.</string>
     <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>

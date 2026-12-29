@@ -42,7 +42,7 @@
     <string name="pond_cancel">Cancel</string>
     <string name="pond_ok">OK</string>
     <string name="pond_sign_in_why">Only needed for groups.</string>
-    <string name="pond_sign_in_password">The app receives its own app password, which you can revoke in Murena’s security settings. It can technically open your whole account; %1$s only ever uses its %2$s folder and the group folders shared with it.</string>
+    <string name="pond_sign_in_password">The app receives its own app password, which you can revoke in Murena’s security settings. It can technically open your whole account; %1$s only ever uses its %2$s folder and the group folders shared with it.\n\nThis concerns your own phone and account only: the members of a group never receive this access. All they can reach is the folder shared with that group.</string>
     <string name="pond_sign_out_text">Your groups stay on this phone, encrypted and paused: they come back when you sign in again to the same account on this phone. To leave a group for good, leave it before signing out.</string>
     <string name="pond_leave_text">This phone gets nothing more from the group.</string>
     <string name="pond_not_revoked">Signed out, but the server did not confirm that the app password is revoked. Revoke it in Murena’s security settings.</string>
