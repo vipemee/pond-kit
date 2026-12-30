@@ -124,9 +124,9 @@ class GroupsActivity : AppCompatActivity() {
     }
 
     private fun group(g: GroupView) {
-        page.heading(g.name.ifEmpty { getString(R.string.pond_waiting_approval) })
+        page.heading(g.name.ifEmpty { getString(R.string.pond_joining) })
         if (!g.joined) {
-            page.note(getString(R.string.pond_waiting_approval))
+            page.note(getString(R.string.pond_joining_explain))
             page.button(getString(R.string.pond_cancel), outlined = true) { run({ leave(g.id) }) }
             return
         }

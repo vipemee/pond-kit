@@ -44,6 +44,8 @@ class GroupState(
     var left: Set<String> = emptySet(),
     /** Creator only: who is still to be invited, as typed, to why it could not be done ("" while it is to be tried). */
     val asked: MutableMap<String, String> = LinkedHashMap(),
+    /** When this phone last invited someone, asked to join, or came in: the other phones have their part to do then. */
+    var since: Long = 0,
 ) {
     /** [shareId] is [OWN_ACCOUNT] for the creator's other phone, which needs no share. */
     class Invite(val secret: String, val shareId: Long, var memberId: String? = null)
@@ -72,7 +74,7 @@ class GroupState(
                 invites.forEach { (a, i) -> o.put(a, JSONObject().put("secret", i.secret).put("shareId", i.shareId).put("memberId", i.memberId ?: "")) }
             })
             .put("applied", JSONArray(applied.sorted()))
-            .put("request", request).put("stamp", stamp)
+            .put("request", request).put("stamp", stamp).put("since", since)
             .put("numbers", JSONObject(numbers as Map<*, *>)).put("confirmed", JSONObject(confirmed as Map<*, *>))
             .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>))
             .put("outbox", JSONArray().also { a ->
@@ -108,6 +110,7 @@ class GroupState(
             (0 until ap.length()).forEach { s.applied.add(ap.getString(it)) }
             s.request = o.optString("request")
             s.stamp = o.optLong("stamp")
+            s.since = o.optLong("since")
             fun map(name: String): Map<String, String> =
                 o.optJSONObject(name)?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } }.orEmpty()
             s.numbers = map("numbers")
@@ -284,6 +287,7 @@ class Groups(
         }
         synchronized(lock) {
             s.invites[who] = GroupState.Invite(secret, shareId)
+            s.since = now()
             store(s)
         }
         PondLog.log("groups", "invite: sent")
@@ -365,10 +369,10 @@ class Groups(
         MessageDigest.getInstance("SHA-256").digest("pond-request\n$secret".toByteArray()).take(16)
             .joinToString("") { "%02x".format(it) }
 
-    /** Invitee accepts: publishes an authenticated join request and waits for the creator. */
+    /** Invitee accepts: publishes an authenticated join request. The creator's phone answers it by itself, with the keys. */
     fun requestJoin(invitation: Invitation): GroupState {
         val name = requestName(invitation.secret)
-        val s = GroupState(invitation.groupId, newId(), false, invitation.folder, request = name)
+        val s = GroupState(invitation.groupId, newId(), false, invitation.folder, request = name, since = now())
         val keyPackage = synchronized(lock) {
             engines.remove(s.groupId)
             val e = engine(s)
@@ -376,7 +380,7 @@ class Groups(
         }
         cloud.put("${s.folder}/keypackages/$name.bin", JoinAuth.seal(invitation.secret, s.groupId, name, keyPackage))
         store(s)
-        PondLog.log("groups", "join request sent, waiting for the creator")
+        PondLog.log("groups", "join request sent, waiting for the creator's phone")
         return s
     }
 
@@ -539,6 +543,7 @@ class Groups(
                     e.joinGroup(welcome, expectedGroupId = s.groupId)
                     capture(s, e)
                     s.pending = null
+                    s.since = now()
                     // Commits up to this welcome are part of the state it gave.
                     val upTo = m.name.removeSuffix("-w.bin")
                     s.applied.addAll(messages.map { it.name }.filter { it.substringBeforeLast('-') <= upTo })

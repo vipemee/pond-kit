@@ -38,6 +38,12 @@ abstract class PondHost {
     open fun connect(account: LoginFlow.Account, guard: Confinement): Cloud =
         MurenaCloud(account.server, account.login, account.appPassword, guard, { httpTimeoutMs }, userAgent)
 
+    /** For the checks of [Pond.check] while the app is closed; without it there are none. */
+    open val context: Context? get() = null
+    /** While someone is expected in a group: the time between two checks at first, with a screen open and with the app closed. */
+    open val joinCheckScreenMs: Long get() = 10_000L
+    open val joinCheckClosedMs: Long get() = 60_000L
+
     // From here on, called on the main thread unless said otherwise.
 
     open fun signedIn() {}
@@ -54,6 +60,8 @@ abstract class PondHost {
 
     /** What the app adds to each round of [Pond.sync]. */
     open fun syncWork(): SyncWork? = null
+    /** A whole sync, wanted by the library when someone came in: more than [Pond.sync] for an app that has more to do. */
+    open fun syncAll(pond: Pond, done: () -> Unit) = pond.sync { done() }
     /** The app has files of its own to sync ([SyncWork.own]), so there is something to do without a group too. */
     open val syncsWithoutGroup: Boolean get() = false
     /** In the user's words, for the screens; null to show the error's own. */

@@ -2,6 +2,7 @@ package io.github.vipemee.pond
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -16,6 +17,8 @@ class Pond(val host: PondHost) {
     /** For what must not wait for the end of a long exchange of the app: see [run]. */
     private val aside = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    /** Replaced in tests. */
+    @Volatile internal var clock: () -> Long = System::currentTimeMillis
 
     @Volatile var account: LoginFlow.Account? = host.storage.loadAccount()
         private set
@@ -66,13 +69,17 @@ class Pond(val host: PondHost) {
     /** Called on the main thread after each change. Main thread only, as [unlisten]. */
     fun listen(listener: () -> Unit) {
         listeners.add(listener)
+        expect()
     }
 
     fun unlisten(listener: () -> Unit) {
         listeners.remove(listener)
     }
 
-    fun changed() = listeners.toList().forEach { it() }
+    fun changed() {
+        listeners.toList().forEach { it() }
+        expect()
+    }
 
     /** What this phone keeps for the account signed in: its groups by id, and the names below. */
     private fun section(a: LoginFlow.Account): JSONObject {
@@ -192,7 +199,7 @@ class Pond(val host: PondHost) {
                 groups[s.groupId] = s
                 save()
             },
-            login = a.login, folders = host.groupFolders, memberFiles = host::memberFiles, lock = lock,
+            now = { clock() }, login = a.login, folders = host.groupFolders, memberFiles = host::memberFiles, lock = lock,
         )
         service = made
         made
@@ -322,6 +329,21 @@ class Pond(val host: PondHost) {
             return failure
         }
 
+        /** Only the groups where someone is expected ([expects]); true when it calls for a whole sync. */
+        internal fun look(): Boolean {
+            var news = false
+            for (s in synchronized(lock) { groups.values.filter { expects(it) } }) {
+                val members = s.members.map { it.id }
+                try {
+                    if (s.isCreator || !s.joined) refresh(s)
+                } catch (e: GroupGone) {
+                    news = true // the sync tells it
+                }
+                if (s.joined && !s.isCreator || s.members.map { it.id } != members) news = true
+            }
+            return news
+        }
+
         private fun refresh(s: GroupState) {
             val wasJoined = s.joined
             val before = s.members.map { it.id }
@@ -354,6 +376,79 @@ class Pond(val host: PondHost) {
             tell(s) {
                 host.groupGone(it, left)
                 io.execute { runCatching { save() }.onFailure { e -> host.failed("group", e) } }
+            }
+        }
+    }
+
+    private fun age(s: GroupState) = (clock() - s.since).coerceAtLeast(0)
+
+    /**
+     * Whether another phone has its part to do, soon: accept an invitation, let this phone in, or, once it is in,
+     * send again what it could not read before. Not for ever: after that the app's own syncs do it.
+     */
+    private fun expects(s: GroupState): Boolean = when {
+        !s.joined -> age(s) < EXPECT_MS
+        s.isCreator -> s.invites.values.any { it.memberId == null } && age(s) < EXPECT_MS
+        else -> age(s) < SETTLE_MS
+    }
+
+    private var checking = false
+    private var failing = false
+    /** When [tick] is set for; 0 when it is not. */
+    private var tickAt = 0L
+    private val tick = Runnable {
+        tickAt = 0
+        if (listeners.isNotEmpty()) check()
+    }
+
+    /** Sets the next [check] if one is needed: often at first, then less and less. Main thread only. */
+    internal fun expect(again: Boolean = false) {
+        val age = synchronized(lock) { if (account == null) null else groups.values.filter { expects(it) }.minOfOrNull { age(it) } }
+        if (age == null) {
+            main.removeCallbacks(tick)
+            tickAt = 0
+            host.context?.let { JoinJob.cancel(it) }
+            return
+        }
+        if (listeners.isNotEmpty() && !checking) {
+            val most = maxOf(host.joinCheckScreenMs, SCREEN_MOST_MS)
+            val at = SystemClock.uptimeMillis() + if (failing) most else (age / 60).coerceIn(host.joinCheckScreenMs, most)
+            if (tickAt == 0L || at < tickAt) {
+                main.removeCallbacks(tick)
+                main.postAtTime(tick, at)
+                tickAt = at
+            }
+        }
+        host.context?.let { JoinJob.schedule(it, (age / 20).coerceIn(host.joinCheckClosedMs, maxOf(host.joinCheckClosedMs, CLOSED_MOST_MS)), again) }
+    }
+
+    /**
+     * Asks the server, in a few small requests, whether someone expected, or this phone, can come in; if so a whole
+     * sync follows, so that they get at once what the group shares. Main thread only, as [done].
+     */
+    internal fun check(done: () -> Unit = {}) {
+        val a = account
+        if (a == null || checking) return done()
+        checking = true
+        fun end() {
+            checking = false
+            expect()
+            done()
+        }
+        io.execute {
+            val looked = runCatching {
+                identify()
+                account === a && Session(service()).look()
+            }
+            looked.onFailure { host.failed("join", it) }
+            main.post {
+                failing = looked.isFailure
+                if (account === a && looked.getOrDefault(false)) {
+                    changed()
+                    host.syncAll(this, ::end)
+                } else {
+                    end()
+                }
             }
         }
     }
@@ -474,6 +569,13 @@ class Pond(val host: PondHost) {
     }
 
     private companion object {
+        /** How long someone is expected, and how long a newcomer looks for what the others send again. */
+        const val EXPECT_MS = 7 * 24 * 3_600_000L
+        const val SETTLE_MS = 15 * 60_000L
+        /** The longest time between two checks. */
+        const val SCREEN_MOST_MS = 60_000L
+        const val CLOSED_MOST_MS = 15 * 60_000L
+
         const val USED = "used"
         const val USER_ID = "userId"
         const val SERVER = "server"

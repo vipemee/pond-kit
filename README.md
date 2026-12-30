@@ -6,6 +6,9 @@ screens. AGPLv3.
 - MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
   app's folders (plus any other folder the app declares, read-only or not: `PondHost.otherFolders`),
   group management (`Groups`).
+- Someone who accepts an invitation has nothing to wait for but the creator's phone, which passes on the keys by itself:
+  no approval. While someone is expected, both phones look for each other often, also with the app closed
+  (`PondHost.context`, a platform job), then sync at once (`PondHost.syncAll`). The keys never pass through the server.
 - Listings give the server's date of last change.
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.
