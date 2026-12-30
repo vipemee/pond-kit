@@ -173,10 +173,23 @@ class Pond(val host: PondHost) {
 
     private fun view(s: GroupState) = GroupView(
         s.groupId, s.name, s.folder, s.joined, s.isCreator, s.memberId, s.members,
-        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left, LinkedHashMap(s.asked),
+        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left, LinkedHashMap(s.asked), s.color,
     )
 
-    private fun publish() = synchronized(lock) { views = groups.values.map { view(it) } }
+    private fun publish() = synchronized(lock) {
+        // Saved with the next change of a group; until then a restart finds the same colours again.
+        for (s in groups.values) if (s.color !in GroupColors.ALL) s.color = GroupColors.pick(s.groupId, groups.values.map { it.color })
+        views = groups.values.map { view(it) }
+    }
+
+    /** The user chose the [color] of a group, one of [GroupColors]. Main thread only. */
+    fun setColor(groupId: String, color: Int) {
+        require(color in GroupColors.ALL)
+        synchronized(lock) { groups[groupId]?.color = color }
+        publish()
+        io.execute { runCatching { save() }.onFailure { host.failed("group", it) } }
+        changed()
+    }
 
     /** Outside the app's own folder: only the groups this phone joined, or is asking to join. */
     private fun mounts() = synchronized(lock) { groups.values.filter { !it.isCreator }.map { it.folder } + listOfNotNull(joining) }

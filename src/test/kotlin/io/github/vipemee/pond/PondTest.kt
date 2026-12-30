@@ -118,6 +118,7 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     override fun memberAdmitted(group: GroupView) { told.add("admitted, now ${group.members.size}") }
     override fun groupGone(group: GroupView, left: Boolean) { told.add(if (left) "left" else "gone") }
     override fun syncWork() = work
+    override var groupColors = false
     override fun groupRows(activity: Activity, group: GroupView) = listOf(activity.label("own row of ${group.name}"))
 }
 
@@ -756,6 +757,62 @@ class PondTest {
         tap(root, "Account created, sign in")
         assertTrue("Sign in to 127.0.0.1" in texts(root))
         assertFalse("Account created, sign in" in texts(root))
+    }
+
+    private fun Pond.colors() = views.associate { it.id to it.color }
+
+    @Test fun eachGroupHasItsOwnColourAndKeepsIt() {
+        val alice = app.pond.also { it.signedIn(account("alice")) }
+        (1..8).forEach { n -> alice.now { create("Group $n") } }
+        assertEquals(GroupColors.ALL.toSet(), alice.colors().values.toSet())
+        assertNull(alice.syncNow())
+        assertEquals(alice.colors(), Pond(alice.test.restarted()).colors())
+        // One more than there are colours still gets one.
+        val ninth = alice.now { create("Group 9") }
+        assertTrue(alice.colors()[ninth]!! in GroupColors.ALL)
+
+        val id = alice.views.first().id
+        val chosen = (alice.views.first().color + 3) % 8
+        alice.setColor(id, chosen)
+        assertEquals(chosen, alice.colors()[id])
+        assertNull(alice.syncNow())
+        assertEquals(chosen, Pond(alice.test.restarted()).colors()[id])
+        assertEquals(chosen, alice.out().back("alice").colors()[id])
+        assertThrows(IllegalArgumentException::class.java) { alice.setColor(id, 8) }
+    }
+
+    @Test fun groupsMadeBeforeTheColoursGetOneThatStays() {
+        val alice = app.pond.also { it.signedIn(account("alice")) }
+        val ids = listOf("Family", "Work").map { name -> alice.now { create(name) } }
+        assertNull(alice.syncNow())
+        val file = JSONObject(alice.test.savedGroups!!)
+        ids.forEach { file.getJSONObject(it).getJSONObject("state").remove("color") }
+        val updated = Pond(alice.test.restarted().apply { savedGroups = file.toString() })
+        val colors = updated.colors()
+        assertEquals(2, colors.values.toSet().size)
+        assertNull(updated.syncNow())
+        assertEquals(colors, Pond(updated.test.restarted()).colors())
+    }
+
+    @Test fun theColourIsChosenOnTheScreenOfTheAppsThatShowIt() {
+        app.pond.signedIn(account("alice"))
+        val id = app.pond.now { create("Family") }
+        val other = app.pond.now { create("Work") }
+        assertFalse("Group colour" in texts(screen()))
+        app.host.groupColors = true
+        app.pond.setColor(id, 0)
+        app.pond.setColor(other, 1)
+        val root = screen()
+        assertEquals(2, texts(root).count { it == "Group colour" })
+        fun card() = views(root).filterIsInstance<TextView>().first { it.text.toString() == "Group colour" }.parent.parent as ViewGroup
+        assertTrue("Green" in texts(card()))
+        card().performClick()
+        val list = dialog().listView
+        assertEquals(listOf("Green", "Blue · Work", "Orange"), (0..2).map { texts(list.adapter.getView(it, null, list)).single() })
+        shadowOf(list).performItemClick(2)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, app.pond.colors()[id])
+        assertTrue("Orange" in texts(card()))
     }
 
     @Test fun aGroupIsMadeAndSomeoneInvitedOnTheScreen() {

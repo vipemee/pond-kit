@@ -1,11 +1,18 @@
 package io.github.vipemee.pond.ui
 
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.vipemee.pond.GroupState
+import io.github.vipemee.pond.GroupColors
 import io.github.vipemee.pond.GroupView
 import io.github.vipemee.pond.Invitation
 import io.github.vipemee.pond.Pond
@@ -130,6 +137,9 @@ class GroupsActivity : AppCompatActivity() {
             page.button(getString(R.string.pond_cancel), outlined = true) { run({ leave(g.id) }) }
             return
         }
+        if (pond.host.groupColors) {
+            page.add(card(getString(R.string.pond_group_color), groupColorName(g.color), start = groupMark(g.color)) { chooseColor(g) })
+        }
         g.members.filter { it.id in g.changed }.forEach {
             page.add(label(getString(R.string.pond_number_changed, it.account)).apply { setTextColor(color(R.color.hm_error)) })
         }
@@ -180,6 +190,26 @@ class GroupsActivity : AppCompatActivity() {
     /** Someone invited, who is not a member yet. */
     private fun pending(g: GroupView, account: String, says: String) =
         page.add(card(account, says, end = button(getString(R.string.pond_cancel), outlined = true) { run({ uninvite(g.id, account) }, soon = true) }))
+
+    /** Every colour, with the other groups that have it. */
+    private fun chooseColor(g: GroupView) {
+        val rows = object : ArrayAdapter<Int>(this, 0, GroupColors.ALL.toList()) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val others = pond.views.filter { it.id != g.id && it.color == position }.map { it.name }.filter { it.isNotEmpty() }
+                val text = (listOf(groupColorName(position)) + others).joinToString(" · ")
+                return LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(48)
+                    setPadding(dp(24), 0, dp(24), 0)
+                    addView(groupMark(position), LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(16) })
+                    addView(label(text).apply { if (position == g.color) setTypeface(typeface, Typeface.BOLD) })
+                }
+            }
+        }
+        MaterialAlertDialogBuilder(this).setTitle(getString(R.string.pond_group_color_of, g.name))
+            .setAdapter(rows) { _, color -> pond.setColor(g.id, color) }
+            .setNegativeButton(R.string.pond_cancel, null).show()
+    }
 
     private fun verify(g: GroupView) {
         run({ safetyNumbers(g.id) to checkCode(g.id) }) { (numbers, code) ->

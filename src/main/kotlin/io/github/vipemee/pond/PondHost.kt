@@ -66,6 +66,8 @@ abstract class PondHost {
     open val syncsWithoutGroup: Boolean get() = false
     /** In the user's words, for the screens; null to show the error's own. */
     open fun explain(e: Throwable): String? = null
+    /** Each group shows its colour on the Account and groups screen, where it can be changed ([GroupView.color]). */
+    open val groupColors: Boolean get() = false
     /** The app's own rows in a group's card on the Account and groups screen. */
     open fun groupRows(activity: Activity, group: GroupView): List<View> = emptyList()
 }
@@ -105,6 +107,8 @@ class GroupView(
     val left: Set<String> = emptySet(),
     /** Invitations not sent yet: see [GroupState.asked]. */
     val asked: Map<String, String> = emptyMap(),
+    /** One of [GroupColors], on this phone only: the other members may see another one. */
+    val color: Int = 0,
 )
 
 /** Implemented by the Application of each app. */

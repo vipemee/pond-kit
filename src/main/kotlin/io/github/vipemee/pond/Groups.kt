@@ -42,6 +42,8 @@ class GroupState(
     var confirmed: Map<String, String> = emptyMap(),
     /** Members who said they left, until the creator's phone has taken their access away. */
     var left: Set<String> = emptySet(),
+    /** Its colour on this phone, one of [GroupColors]; negative until it has one. */
+    var color: Int = -1,
     /** Creator only: who is still to be invited, as typed, to why it could not be done ("" while it is to be tried). */
     val asked: MutableMap<String, String> = LinkedHashMap(),
     /** When this phone last invited someone, asked to join, or came in: the other phones have their part to do then. */
@@ -81,7 +83,7 @@ class GroupState(
             .put("applied", JSONArray(applied.sorted()))
             .put("request", request).put("stamp", stamp).put("since", since)
             .put("numbers", JSONObject(numbers as Map<*, *>)).put("confirmed", JSONObject(confirmed as Map<*, *>))
-            .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>)).put("owner", owner)
+            .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>)).put("owner", owner).put("color", color)
             .put("outbox", JSONArray().also { a ->
                 outbox.forEach { a.put(JSONObject().put("path", it.path).put("data", it.data?.let { d -> b64.encodeToString(d) }).put("share", it.share)) }
             })
@@ -114,6 +116,7 @@ class GroupState(
             val ap = o.getJSONArray("applied")
             (0 until ap.length()).forEach { s.applied.add(ap.getString(it)) }
             s.request = o.optString("request")
+            s.color = o.optInt("color", -1)
             s.stamp = o.optLong("stamp")
             s.since = o.optLong("since")
             fun map(name: String): Map<String, String> =
