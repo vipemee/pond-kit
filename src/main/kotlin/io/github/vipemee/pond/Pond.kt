@@ -294,10 +294,12 @@ class Pond(val host: PondHost) {
         private fun refresh(s: GroupState) {
             val wasJoined = s.joined
             val before = s.members.map { it.id }
+            val folder = s.folder
             try {
                 service.refresh(s)
                 if (s.isCreator) service.approve(s)
             } finally {
+                if (s.folder != folder) publish() // the app's service writes there meanwhile
                 if (!wasJoined && s.joined) tell(s) { host.joined(it) }
                 else if (before.isNotEmpty() && s.members.any { it.id !in before }) tell(s) { host.memberAdmitted(it) }
             }

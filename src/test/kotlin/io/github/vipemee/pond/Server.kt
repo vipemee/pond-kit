@@ -10,11 +10,16 @@ class Server {
     val folders = HashSet<String>()
     val tags = HashMap<String, Int>()
     var version = 0
-    class Share(val id: Long, val owner: String, val path: String, val with: String, val note: String)
+    class Share(val id: Long, val owner: String, val path: String, val with: String, val note: String) {
+        /** Where the recipient has it: at the top of their files, until they move it. */
+        var mount = path.substringAfterLast('/')
+    }
     val shares = ArrayList<Share>()
 
     /** How many more changes get through before the network fails. */
     var writesLeft = Int.MAX_VALUE
+    var movesRefused = false
+    var moves = 0
     /** Every file downloaded. */
     val reads = ArrayList<String>()
 
@@ -27,11 +32,9 @@ class Server {
     fun cloud(user: String) = object : Cloud {
         /** Resolves a path of [user] to "owner:path", following a mount; null when not shared (any more). */
         fun real(path: String): String {
-            val first = path.substringBefore('/')
-            if (first == "Pond") return "$user:$path"
-            val share = shares.firstOrNull { it.with == user && it.path.substringAfterLast('/') == first }
-                ?: return "nobody:$path"
-            return "${share.owner}:${share.path}${path.removePrefix(first)}"
+            val share = shares.firstOrNull { it.with == user && (path == it.mount || path.startsWith(it.mount + "/")) }
+                ?: return if (path.substringBefore('/') == "Pond") "$user:$path" else "nobody:$path"
+            return "${share.owner}:${share.path}${path.removePrefix(share.mount)}"
         }
 
         override fun list(path: String): List<Cloud.Entry> = locked {
@@ -49,6 +52,16 @@ class Server {
             if (p.startsWith("nobody:")) throw Cloud.Denied(path)
             files[p] = data
             tags[p] = ++version
+        }
+        /** Only a received folder, as a whole. */
+        override fun move(from: String, to: String) = locked {
+            write()
+            if (movesRefused) throw Cloud.Denied(from)
+            val share = shares.firstOrNull { it.with == user && it.mount == from } ?: throw Cloud.NotFound(from)
+            if ("$user:$to" in folders || shares.any { it.with == user && it.mount == to }) throw Cloud.Changed()
+            share.mount = to
+            moves++
+            Unit
         }
         override fun mkdir(path: String) = locked {
             write()
@@ -78,8 +91,7 @@ class Server {
         override fun received() = locked {
             shares.filter { it.with == user }
                 // As Nextcloud does: the recipient is told where the folder sits in their own files.
-                .map { it to it.path.substringAfterLast('/') }
-                .map { (share, name) -> Cloud.Received("/$name", name, share.owner, share.note) }
+                .map { Cloud.Received("/${it.mount}", it.mount, it.owner, it.note, it.id) }
         }
     }
 

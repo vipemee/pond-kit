@@ -6,6 +6,9 @@ screens. AGPLv3.
 - MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
   app's folders (plus any other folder the app declares, read-only or not: `PondHost.otherFolders`),
   group management (`Groups`).
+- The folder of a group is in the app's folder for every member: the server puts a received folder at the top of
+  the account's files, the app moves it, and finds it again if it was moved by hand. Leaving a group gives the
+  share back.
 - Listings give the server's date of last change.
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.
