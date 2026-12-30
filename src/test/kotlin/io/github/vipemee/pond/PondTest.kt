@@ -194,10 +194,11 @@ class PondTest {
         val (alice, bob, id) = together()
         assertEquals(listOf("signed in", "admitted, now 2"), alice.told)
         assertEquals(listOf("signed in", "joined Family"), bob.told)
-        assertEquals(id, bob.views.single().folder)
+        assertEquals("Pond/$id", bob.views.single().folder)
         // The guard opens that folder and no other.
         (bob.host as TestHost).guard!!.let {
-            it.check("$id/pos/x.bin")
+            it.check("Pond/$id/pos/x.bin")
+            assertThrows(SecurityException::class.java) { it.check("$id/pos/x.bin") } // where it was before
             assertThrows(SecurityException::class.java) { it.check("Documents/x") }
         }
         alice.now { exclude(id, bob.views.single().memberId) }
@@ -589,8 +590,10 @@ class PondTest {
         assertEquals(0, next.asked)
 
         // Signed in again, maybe to another account: asked again, with the new password.
+        next.gate = CountDownLatch(1) // the server answers only after the check below
         again.signedIn(LoginFlow.Account("https://127.0.0.1:1", "alice", "new"))
         assertFalse("not even after a restart", JSONObject(next.savedGroups!!).has("userId"))
+        next.gate.countDown()
         assertNull(again.syncNow())
         assertEquals(1, next.asked)
         assertEquals(listOf("secret", "new"), next.passwords)

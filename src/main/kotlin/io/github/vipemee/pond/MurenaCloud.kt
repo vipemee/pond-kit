@@ -233,7 +233,7 @@ class MurenaCloud(
         val found = (0 until data.length()).map { data.getJSONObject(it) }
             .filter { it.optInt("share_type") == 0 && it.optString("item_type", "folder") == "folder" }
             .filter { guard.isGroupFolder(it.optString("path")) && guard.isGroupFolder(it.optString("file_target")) }
-            .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note")) }
+            .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note"), it.optLong("id")) }
         PondLog.log("state", "shares received: ${data.length()} in all, ${found.size} look like group folders")
         return found
     }

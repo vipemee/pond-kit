@@ -15,8 +15,8 @@ class GroupState(
     /** This phone's id in this group. */
     val memberId: String,
     val isCreator: Boolean,
-    /** Where the group folder is in this account's files. */
-    val folder: String,
+    /** Where the group folder is in this account's files; a member's can move ([Groups.refresh]). */
+    folder: String,
     var name: String = "",
     var creatorId: String = "",
     var mls: ByteArray = ByteArray(0),
@@ -46,12 +46,17 @@ class GroupState(
     val asked: MutableMap<String, String> = LinkedHashMap(),
     /** When this phone last invited someone, asked to join, or came in: the other phones have their part to do then. */
     var since: Long = 0,
+    /** Member only: the account that shares the folder, as the server names it. Empty when not known yet. */
+    var owner: String = "",
 ) {
     /** [shareId] is [OWN_ACCOUNT] for the creator's other phone, which needs no share. */
     class Invite(val secret: String, val shareId: Long, var memberId: String? = null)
 
     /** Writes [data] at [path], deletes [path] when there is no data, or revokes [share]. */
     class Step(val path: String, val data: ByteArray? = null, val share: Long = 0)
+
+    @Volatile var folder: String = folder
+        internal set
 
     /** False while the last change is only in memory. */
     internal var saved = true
@@ -76,7 +81,7 @@ class GroupState(
             .put("applied", JSONArray(applied.sorted()))
             .put("request", request).put("stamp", stamp).put("since", since)
             .put("numbers", JSONObject(numbers as Map<*, *>)).put("confirmed", JSONObject(confirmed as Map<*, *>))
-            .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>))
+            .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>)).put("owner", owner)
             .put("outbox", JSONArray().also { a ->
                 outbox.forEach { a.put(JSONObject().put("path", it.path).put("data", it.data?.let { d -> b64.encodeToString(d) }).put("share", it.share)) }
             })
@@ -117,6 +122,7 @@ class GroupState(
             s.confirmed = map("confirmed")
             s.asked.putAll(map("asked"))
             s.left = o.optJSONArray("left")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } }.orEmpty()
+            s.owner = o.optString("owner")
             val out = o.optJSONArray("outbox") ?: JSONArray()
             (0 until out.length()).map { out.getJSONObject(it) }.forEach {
                 s.outbox += Step(it.getString("path"), if (it.has("data")) b64.decode(it.getString("data")) else null, it.getLong("share"))
@@ -166,6 +172,8 @@ class Groups(
 ) {
     private val engines = HashMap<String, MlsKmpEngine>()
     private var changing = false
+    /** Groups whose folder this process already tried to move: a server that refuses is not asked at each round. */
+    private val tidied = HashSet<String>()
 
     /** Held while invitations and the outbox are sent, by one thread at a time: before [lock], never after it. */
     private val sending = Any()
@@ -342,17 +350,16 @@ class Groups(
         var withoutNote = 0
         var already = 0
         fun read(note: String, groupId: String?, inviter: String, folder: String): Invitation? {
-            val m = Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(note.trim())
-            // The note is written by the sharer: it must name the very folder it is attached to.
-            if (m == null || groupId == null || m.groupValues[1] != groupId) {
+            val secret = secretIn(note, groupId)
+            if (groupId == null || secret == null) {
                 withoutNote++
                 return null
             }
-            if (groupId in known || requestName(m.groupValues[2]) in used) {
+            if (groupId in known || requestName(secret) in used) {
                 already++
                 return null
             }
-            return Invitation(groupId, m.groupValues[2], inviter, folder)
+            return Invitation(groupId, secret, inviter, folder)
         }
         val received = cloud.received().mapNotNull { read(it.note, Confinement.groupIdOf(it.path), it.owner, it.mount) }
         // Left by this account's other phone.
@@ -365,6 +372,11 @@ class Groups(
         return found
     }
 
+    /** The secret in the [note] of a share. The sharer writes it: it must name the very folder it is attached to. */
+    private fun secretIn(note: String, groupId: String?): String? =
+        Regex(Regex.escape(linkScheme) + "://join#g=([0-9a-f]{32})&s=([A-Za-z0-9_-]{22})").matchEntire(note.trim())
+            ?.groupValues?.takeIf { it[1] == groupId }?.get(2)
+
     private fun requestName(secret: String): String =
         MessageDigest.getInstance("SHA-256").digest("pond-request\n$secret".toByteArray()).take(16)
             .joinToString("") { "%02x".format(it) }
@@ -372,7 +384,7 @@ class Groups(
     /** Invitee accepts: publishes an authenticated join request. The creator's phone answers it by itself, with the keys. */
     fun requestJoin(invitation: Invitation): GroupState {
         val name = requestName(invitation.secret)
-        val s = GroupState(invitation.groupId, newId(), false, invitation.folder, request = name, since = now())
+        val s = GroupState(invitation.groupId, newId(), false, invitation.folder, request = name, since = now(), owner = invitation.inviter)
         val keyPackage = synchronized(lock) {
             engines.remove(s.groupId)
             val e = engine(s)
@@ -460,13 +472,15 @@ class Groups(
     /**
      * Brings a phone up to date: finishes a pending join, applies commits and reads the config; for the
      * creator, sends what could not be sent before. Throws [GroupGone] when the folder is no longer there
-     * for this account, or this phone was excluded.
+     * for this account, or this phone was excluded. A member's folder is first put in the app's own.
      */
     fun refresh(s: GroupState) {
-        val messages = cloud.list("${s.folder}/mls").filter { !it.isFolder && it.name.endsWith(".bin") }.sortedBy { it.name }
+        if (!s.isCreator) tidy(s)
+        var messages = relayed(s)
         if (messages.isEmpty() && cloud.list(s.folder).isEmpty()) {
             cloud.checkAccount()
-            throw GroupGone("the group folder is gone")
+            if (s.isCreator || !find(s)) throw GroupGone("the group folder is gone")
+            messages = relayed(s)
         }
         if (s.isCreator) { // wrote every commit and already applied it
             flush(s)
@@ -515,6 +529,58 @@ class Groups(
     }
 
     /** In name order, which is time order. Each file is downloaded once, whether it applies or not. */
+    private fun relayed(s: GroupState) =
+        cloud.list("${s.folder}/mls").filter { !it.isFolder && it.name.endsWith(".bin") }.sortedBy { it.name }
+
+    private fun moved(s: GroupState, folder: String) = synchronized(lock) {
+        s.folder = folder
+        store(s)
+    }
+
+    /**
+     * The server puts a folder shared by someone else at the top of the account's files: it is moved into the
+     * app's folder. Only this account sees it move. One the user put in another folder is left there, and the
+     * group works all the same when the server refuses.
+     */
+    private fun tidy(s: GroupState) {
+        val to = "$root/${s.groupId}"
+        if ('/' in s.folder.trim('/') || s.groupId in tidied) return
+        try {
+            // Only what the server says is a share of someone else is moved.
+            val share = cloud.received().firstOrNull { it.mount == s.folder } ?: return
+            tidied.add(s.groupId)
+            if (s.owner.isEmpty()) s.owner = share.owner
+            cloud.mkdir(root)
+            cloud.move(s.folder, to)
+        } catch (x: Exception) {
+            PondLog.log("groups", "group folder not moved: ${x.javaClass.simpleName}")
+            return
+        }
+        moved(s, to)
+        PondLog.log("groups", "group folder moved into the app's folder")
+    }
+
+    /** Whether [r] carries the invitation this phone answered. */
+    private fun answered(s: GroupState, r: Cloud.Received) =
+        s.request.isNotEmpty() && secretIn(r.note, s.groupId)?.let { requestName(it) } == s.request
+
+    /**
+     * A member's folder is not where it was: moved by the user, by this account's other phone, or by this one
+     * just before it was stopped; or its creator invited this member again, which makes another share. The server
+     * tells where it is now. Only the share this phone answered, or one of the same person, will do. False when
+     * there is none any more.
+     */
+    private fun find(s: GroupState): Boolean {
+        val share = cloud.received().firstOrNull { r ->
+            r.mount != s.folder && secretIn(r.note, Confinement.groupIdOf(r.path)) != null && Confinement.groupIdOf(r.path) == s.groupId &&
+                (answered(s, r) || s.owner.isNotEmpty() && r.owner == s.owner)
+        } ?: return false
+        moved(s, share.mount)
+        tidied.remove(s.groupId) // back at the top, maybe
+        PondLog.log("groups", "group folder found at its new place")
+        return true
+    }
+
     private fun applyCommits(s: GroupState, messages: List<Cloud.Entry>) {
         val left = LinkedHashMap<Cloud.Entry, ByteArray>()
         fun apply(m: Cloud.Entry, data: ByteArray) = attempt("group message") {
@@ -625,6 +691,8 @@ class Groups(
     /**
      * Member: tells the others, takes this phone's own files away and forgets the group. Without a network it
      * fails and the group stays: left in silence, this member would be shown to the others for ever.
+     * The folder leaves this account's files at once, unless another phone of the account is a member, or only a
+     * request is given up: the invitation can still be accepted.
      */
     fun leave(s: GroupState) {
         if (s.joined) try {
@@ -636,6 +704,12 @@ class Groups(
         }
         val request = if (s.joined || s.request.isEmpty()) emptyList() else listOf("keypackages/${s.request}.bin")
         (request + memberFiles(s.memberId)).forEach { runCatching { cloud.delete("${s.folder}/$it") } }
+        val account = s.members.firstOrNull { it.id == s.memberId }?.account
+        if (s.joined && account != null && s.members.none { it.id != s.memberId && it.id !in s.left && it.account.equals(account, ignoreCase = true) }) runCatching {
+            // The share is given back, never the folder deleted: its files belong to the group.
+            // A newer invitation is left there: it was not answered yet.
+            cloud.received().filter { it.mount == s.folder && it.id != 0L && (s.request.isEmpty() || answered(s, it)) }.forEach { cloud.unshare(it.id) }
+        }.onFailure { PondLog.log("groups", "share not given back: ${it.javaClass.simpleName}") }
         forget(s)
     }
 

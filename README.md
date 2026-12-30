@@ -9,6 +9,9 @@ screens. AGPLv3.
 - Someone who accepts an invitation has nothing to wait for but the creator's phone, which passes on the keys by itself:
   no approval. While someone is expected, both phones look for each other often, also with the app closed
   (`PondHost.context`, a platform job), then sync at once (`PondHost.syncAll`). The keys never pass through the server.
+- The folder of a group is in the app's folder for every member: the server puts a received folder at the top of
+  the account's files, the app moves it, and finds it again if it was moved by hand. Leaving a group gives the
+  share back.
 - Listings give the server's date of last change.
 - `Pond`: the account and the groups of one app, kept encrypted, safe to use from the screens and a
   background service at once.

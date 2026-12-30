@@ -68,8 +68,8 @@ interface Cloud {
     /** [modified] is the server's date of last change, in milliseconds since 1970; 0 when it does not tell. */
     class Entry(val name: String, val tag: String, val isFolder: Boolean, val modified: Long = 0)
 
-    /** [path] is the owner's path, [mount] where it appears here, [owner] as reported by the server. */
-    class Received(val path: String, val mount: String, val owner: String, val note: String)
+    /** [path] is the owner's path, [mount] where it appears here, [owner] as reported by the server, [id] of the share. */
+    class Received(val path: String, val mount: String, val owner: String, val note: String, val id: Long = 0)
 
     class NotFound(message: String) : IOException(message)
     class Denied(message: String) : IOException(message)

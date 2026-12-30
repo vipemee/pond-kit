@@ -342,7 +342,9 @@ class GroupsTest {
     @Test fun aUsedInvitationIsNotOfferedAgain() {
         val a = alice.groups.create("Family", "alice")
         val b = join(bob, a)
+        val share = server.shares.single()
         bob.groups.leave(b)
+        server.shares.add(share) // it could not be given back
         assertEquals(1, bob.groups.invitations(emptySet()).size)
         assertTrue(bob.groups.invitations(emptySet(), setOf(b.request)).isEmpty())
         alice.groups.invite(a, "bob")
@@ -490,6 +492,91 @@ class GroupsTest {
         val b = join(bob, a)
         alice.groups.delete(a)
         bob.groups.leave(b)
+    }
+
+    @Test fun aReceivedFolderGoesIntoTheAppsFolder() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        assertEquals("Pond/${a.groupId}", b.folder)
+        assertEquals(b.folder, server.shares.single().mount)
+        assertEquals(b.folder, bob.restart().second.folder)
+        join(carol, a)
+        bob.groups.refresh(b)
+        assertTogether(a, b)
+        assertEquals(2, server.moves) // once each
+    }
+
+    @Test fun aFolderTheServerWillNotMoveStaysAndWorks() {
+        server.movesRefused = true
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        assertEquals(a.groupId, b.folder)
+        server.movesRefused = false
+        val (phone, s) = bob.restart() // asked again at the next start
+        phone.groups.refresh(s)
+        assertEquals("Pond/${a.groupId}", s.folder)
+        assertTogether(a, s)
+    }
+
+    @Test fun aFolderMovedMeanwhileIsFoundAgain() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        for (place in listOf("Private/${a.groupId}", "Pond/${a.groupId}")) {
+            server.shares.single().mount = place
+            bob.groups.refresh(b)
+            assertEquals(place, b.folder)
+        }
+        // A share of the same name that is not the invitation this phone answered is no substitute.
+        server.shares.clear()
+        server.cloud("carol").share("Pond/${a.groupId}", "bob", "pondtest://join#g=${a.groupId}&s=${"A".repeat(22)}")
+        assertThrows(GroupGone::class.java) { bob.groups.refresh(b) }
+    }
+
+    @Test fun aMemberInvitedAgainStaysInTheGroup() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        alice.groups.invite(a, "bob") // the former share is replaced: the new one is at the top again
+        assertEquals(a.groupId, server.shares.single().mount)
+        val (phone, s) = bob.restart()
+        repeat(2) { phone.groups.refresh(s) }
+        assertEquals("Pond/${a.groupId}", s.folder)
+        assertTogether(a, s)
+    }
+
+    @Test fun onlyAReceivedShareIsMoved() {
+        val a = alice.groups.create("Family", "alice")
+        server.movesRefused = true
+        val b = join(bob, a)
+        server.movesRefused = false
+        val share = server.shares.single()
+        server.shares.clear() // whatever has that name now is not a share
+        val (phone, s) = bob.restart()
+        assertThrows(GroupGone::class.java) { phone.groups.refresh(s) }
+        assertEquals(0, server.moves)
+        server.shares.add(share)
+        phone.groups.refresh(s)
+        assertEquals("Pond/${a.groupId}", s.folder)
+    }
+
+    @Test fun leavingGivesTheShareBackAndDeletesNothingElse() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val before = server.files.keys.toSet()
+        bob.groups.leave(b)
+        assertTrue(server.shares.isEmpty())
+        assertEquals(before, server.files.keys - departures().toSet())
+        alice.groups.refresh(a) // the share is already gone: no error
+        assertEquals(listOf("alice"), a.members.map { it.account })
+        alice.groups.invite(a, "bob")
+        assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
+    }
+
+    @Test fun leavingKeepsTheShareForTheAccountsOtherPhone() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        b.members = b.members + Member("other", "Bob")
+        bob.groups.leave(b)
+        assertEquals(1, server.shares.size)
     }
 
     @Test fun aChangedSafetyNumberIsTold() {
