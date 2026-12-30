@@ -72,4 +72,14 @@
     <string name="pond_shared_with">Partagé avec ce groupe</string>
     <string name="pond_invite_sending">Envoi de l’invitation. Sans réseau, elle partira à la prochaine synchronisation.</string>
     <string name="pond_invite_failed">Le serveur a refusé l’invitation : %1$s</string>
+    <string name="pond_group_color">Couleur du groupe</string>
+    <string name="pond_group_color_of">Couleur de %1$s</string>
+    <string name="pond_color_green">Vert</string>
+    <string name="pond_color_blue">Bleu</string>
+    <string name="pond_color_orange">Orange</string>
+    <string name="pond_color_purple">Violet</string>
+    <string name="pond_color_pink">Rose</string>
+    <string name="pond_color_turquoise">Turquoise</string>
+    <string name="pond_color_brown">Marron</string>
+    <string name="pond_color_grey">Gris</string>
 </resources>

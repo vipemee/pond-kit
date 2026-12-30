@@ -72,4 +72,14 @@
     <string name="pond_shared_with">Shared with this group</string>
     <string name="pond_invite_sending">Sending the invitation. Without a network, it leaves at the next sync.</string>
     <string name="pond_invite_failed">The server refused the invitation: %1$s</string>
+    <string name="pond_group_color">Group colour</string>
+    <string name="pond_group_color_of">Colour of %1$s</string>
+    <string name="pond_color_green">Green</string>
+    <string name="pond_color_blue">Blue</string>
+    <string name="pond_color_orange">Orange</string>
+    <string name="pond_color_purple">Purple</string>
+    <string name="pond_color_pink">Pink</string>
+    <string name="pond_color_turquoise">Turquoise</string>
+    <string name="pond_color_brown">Brown</string>
+    <string name="pond_color_grey">Grey</string>
 </resources>

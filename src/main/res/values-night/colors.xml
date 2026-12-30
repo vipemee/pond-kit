@@ -21,4 +21,14 @@
     <color name="hm_on_error_container">#FFFFDAD4</color>
     <color name="hm_topbar">@color/pond_g950</color>
     <color name="hm_on_topbar">#FFE6F0E4</color>
+
+    <!-- Colours of the groups: at least 3:1 on hm_surface and hm_background, and of different lightness for colour-blind eyes -->
+    <color name="pond_group_green">#FF86D65C</color>
+    <color name="pond_group_blue">#FF4A90EA</color>
+    <color name="pond_group_orange">#FFF28A1E</color>
+    <color name="pond_group_purple">#FFC9B2FF</color>
+    <color name="pond_group_pink">#FFEE6A9C</color>
+    <color name="pond_group_turquoise">#FF3FE6F5</color>
+    <color name="pond_group_brown">#FFB98A66</color>
+    <color name="pond_group_grey">#FFE4E8EC</color>
 </resources>

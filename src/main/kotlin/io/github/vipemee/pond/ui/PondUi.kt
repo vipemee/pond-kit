@@ -166,6 +166,32 @@ fun Context.animal(index: Int) = ImageView(this).apply {
     contentDescription = getString(AnimalStyles.style(index).nameRes)
 }
 
+/** In the order of [io.github.vipemee.pond.GroupColors]. */
+private val GROUP_COLORS = listOf(
+    R.color.pond_group_green to R.string.pond_color_green,
+    R.color.pond_group_blue to R.string.pond_color_blue,
+    R.color.pond_group_orange to R.string.pond_color_orange,
+    R.color.pond_group_purple to R.string.pond_color_purple,
+    R.color.pond_group_pink to R.string.pond_color_pink,
+    R.color.pond_group_turquoise to R.string.pond_color_turquoise,
+    R.color.pond_group_brown to R.string.pond_color_brown,
+    R.color.pond_group_grey to R.string.pond_color_grey,
+)
+
+fun Context.groupColor(index: Int) = color(GROUP_COLORS[index].first)
+
+fun Context.groupColorName(index: Int) = getString(GROUP_COLORS[index].second)
+
+/**
+ * The sign of what is shared with a group, in the colour of that group ([io.github.vipemee.pond.GroupView.color]).
+ * Colour alone is not enough: where it stands for a group, [description] names it.
+ */
+fun Context.groupMark(color: Int, description: String? = null) = ImageView(this).apply {
+    setImageResource(R.drawable.pond_ic_group)
+    setColorFilter(groupColor(color))
+    contentDescription = description
+}
+
 fun Context.input(hint: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) =
     EditText(this).apply {
         this.hint = hint
