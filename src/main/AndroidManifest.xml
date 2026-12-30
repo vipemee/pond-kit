@@ -8,5 +8,9 @@
             android:exported="false"
             android:theme="@style/Theme.Pond"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <service
+            android:name=".JoinJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

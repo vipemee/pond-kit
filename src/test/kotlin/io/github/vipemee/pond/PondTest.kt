@@ -58,6 +58,8 @@ class TestHost(private val server: Server) : PondHost(), PondStorage {
     /** Requests wait while it is closed. */
     @Volatile var gate = CountDownLatch(0)
 
+    var phone: android.content.Context? = null
+    override val context get() = phone
     override val rootFolder get() = "Pond"
     override val linkScheme get() = "pondtest"
     override val userAgent get() = "test"
@@ -829,6 +831,126 @@ class PondTest {
         bob.now { join(invitations().single()) }
         tap(root, "Sync now")
         waitFor("member") { "Exclude" in texts(root) }
+    }
+
+    private val scheduler get() = app.getSystemService(android.app.job.JobScheduler::class.java)
+    private val nextCheck get() = scheduler.getPendingJob(JoinJob.ID)?.minLatencyMillis
+
+    /** Android starts the check set for later. */
+    private fun runJob() {
+        val service = Robolectric.buildService(JoinJob::class.java).create().get()
+        val params = org.robolectric.shadow.api.Shadow.newInstanceOf(android.app.job.JobParameters::class.java)
+        assertTrue(service.onStartJob(params))
+        waitFor("job") { shadowOf(service).isJobFinished }
+    }
+
+    private var later = 0L
+
+    private fun pass(seconds: Long) {
+        later += seconds * 1000
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(seconds))
+    }
+
+    private fun Pond.withClock() = also { it.clock = { System.currentTimeMillis() + later } }
+
+    @Test fun withTheCreatorsAppClosedTheInvitedPersonComesInAndGetsTheContent() {
+        app.host.phone = app
+        val alice = app.pond.also { it.signedIn(account("alice")) }
+        assertNull("nobody is expected", nextCheck)
+        val id = alice.now { create("Family") }
+        assertNull(nextCheck)
+        val sent = ArrayList<Long>()
+        app.host.work = object : SyncWork {
+            override fun exchange(session: Pond.Session, group: GroupState) { sent.add(group.epoch) }
+        }
+        alice.invite(id, "bob")
+        waitFor("invited") { alice.views.single().invited == listOf("bob") && nextCheck != null }
+        assertEquals(60_000L, nextCheck)
+
+        runJob()
+        assertEquals("not accepted: a small check, no exchange", 0, sent.size)
+        assertEquals("the next one is set", 60_000L, nextCheck)
+
+        val bob = phone("bob")
+        bob.now { join(invitations().single()) }
+        runJob()
+        assertEquals(2, alice.views.single().members.size)
+        assertEquals("the content is sent with the new key", listOf(1L), sent)
+        assertNull("nobody is expected any more", nextCheck)
+
+        assertNull(bob.syncNow())
+        assertTrue(bob.views.single().joined)
+    }
+
+    @Test fun withTheScreensOpenNobodyHasToSync() {
+        val alice = app.pond.also { it.signedIn(account("alice")) }.withClock()
+        val bob = phone("bob").withClock()
+        val id = alice.now { create("Family") }
+        alice.invite(id, "bob")
+        waitFor("invited") { alice.views.single().invited == listOf("bob") }
+        var rounds = 0
+        bob.test.work = object : SyncWork {
+            override fun exchange(session: Pond.Session, group: GroupState) { rounds++ }
+        }
+        val screen = {}
+        alice.listen(screen)
+        bob.listen(screen)
+        bob.now { join(invitations().single()) }
+        assertFalse(bob.views.single().joined)
+        for (i in 1..4) {
+            pass(11)
+            waitFor("checks") { Thread.sleep(50); true }
+        }
+        waitFor("joined") { bob.views.single().joined }
+        assertTrue("the newcomer looks for what is sent again", rounds >= 1)
+        assertEquals(2, alice.views.single().members.size)
+
+        // Then it stops.
+        pass(16 * 60)
+        waitFor("last") { Thread.sleep(100); true }
+        val then = rounds
+        for (i in 1..5) {
+            pass(120)
+            waitFor("quiet") { Thread.sleep(20); true }
+        }
+        assertEquals(then, rounds)
+        alice.unlisten(screen)
+        bob.unlisten(screen)
+    }
+
+    @Test fun checksGetRarerThenStop() {
+        app.host.phone = app
+        val alice = app.pond.also { it.signedIn(account("alice")) }.withClock()
+        val id = alice.now { create("Family") }
+        alice.invite(id, "bob")
+        waitFor("invited") { nextCheck != null }
+        pass(2 * 3600)
+        runJob()
+        assertEquals("a twentieth of the time gone by", 6L, nextCheck!! / 60_000)
+        alice.invite(id, "carol")
+        waitFor("often again") { nextCheck == 60_000L }
+        pass(24 * 3600)
+        runJob()
+        assertEquals(15 * 60_000L, nextCheck)
+        pass(7 * 24 * 3600)
+        runJob()
+        assertNull(nextCheck)
+        alice.invite(id, "dave")
+        waitFor("again") { nextCheck != null }
+        alice.out()
+        assertNull("signed out", nextCheck)
+    }
+
+    @Test fun whoAcceptedIsNotToldToWaitForAnApproval() {
+        val alice = phone("alice")
+        val id = alice.now { create("Family") }
+        assertFalse(alice.now { invite(id, "bob") })
+        app.pond.signedIn(account("bob"))
+        val root = screen()
+        waitFor("invitation") { "Join" in texts(root) }
+        tap(root, "Join")
+        waitFor("joining") { "Joining the group…" in texts(root) }
+        assertTrue(texts(root).any { "nobody has anything to approve" in it })
     }
 
     /** Sending a shared folder may take minutes. */

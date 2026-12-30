@@ -13,7 +13,8 @@
     <string name="pond_invitations">Invitations</string>
     <string name="pond_invitation_from">Invitation de %1$s</string>
     <string name="pond_join">Rejoindre</string>
-    <string name="pond_waiting_approval">En attente de l’accord du créateur du groupe</string>
+    <string name="pond_joining">Connexion au groupe en cours…</string>
+    <string name="pond_joining_explain">Vous avez accepté l’invitation : personne n’a rien à valider. Le contenu arrive tout seul dès que le téléphone du créateur du groupe est allumé et connecté.</string>
     <string name="pond_you">vous</string>
     <string name="pond_creator">créateur</string>
     <string name="pond_invite">Inviter un compte Murena</string>
