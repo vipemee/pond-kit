@@ -225,6 +225,23 @@ class PondTest {
         assertTrue(Pond(host).now { invitations() }.isEmpty())
     }
 
+    @Test fun theOthersNoLongerSeeWhoLeft() {
+        val (alice, bob, id) = together()
+        val carol = phone("carol")
+        alice.now { invite(id, "carol") }
+        carol.now { join(invitations().single()) }
+        alice.syncNow()
+        carol.syncNow()
+        bob.now { leave(id) }
+        assertNull(carol.syncNow())
+        val seen = carol.views.single()
+        assertEquals(listOf("bob"), seen.members.filter { it.id in seen.left }.map { it.account })
+        assertNull(alice.syncNow())
+        assertNull(carol.syncNow())
+        for (p in listOf(alice, carol)) assertEquals(listOf("alice", "carol"), p.views.single().members.map { it.account })
+        assertTrue(carol.views.single().left.isEmpty())
+    }
+
     @Test fun oneFailingGroupDoesNotStopTheOthersAndWhatTheAppReadIsKept() {
         val (alice, _, id) = together()
         val other = alice.now { create("Work") }

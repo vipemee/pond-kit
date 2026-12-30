@@ -164,7 +164,7 @@ class Pond(val host: PondHost) {
 
     private fun view(s: GroupState) = GroupView(
         s.groupId, s.name, s.folder, s.joined, s.isCreator, s.memberId, s.members,
-        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(),
+        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left,
     )
 
     private fun publish() = synchronized(lock) { views = groups.values.map { view(it) } }

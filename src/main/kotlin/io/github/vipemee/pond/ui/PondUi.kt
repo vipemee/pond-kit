@@ -129,6 +129,9 @@ fun Context.label(text: CharSequence, muted: Boolean = false, size: Float = 16f)
     setTextColor(color(if (muted) R.color.hm_on_surface_variant else R.color.hm_on_surface))
 }
 
+/** The title of what an app shares with a group, for the rows of [io.github.vipemee.pond.PondHost.groupRows]. */
+fun Context.sharedHeading() = label(getString(R.string.pond_shared_with), muted = true, size = 13f).apply { setTypeface(typeface, Typeface.BOLD) }
+
 fun Context.button(text: String, outlined: Boolean = false, onClick: () -> Unit): MaterialButton {
     val style = if (outlined) com.google.android.material.R.attr.materialButtonOutlinedStyle else com.google.android.material.R.attr.materialButtonStyle
     return MaterialButton(this, null, style).apply {

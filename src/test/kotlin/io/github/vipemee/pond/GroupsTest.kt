@@ -349,6 +349,130 @@ class GroupsTest {
         assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
     }
 
+    private fun departures() = server.files.keys.filter { it.endsWith("-l.bin") }
+
+    @Test fun whoLeavesIsSeenAsGoneThenExcludedByTheCreatorsPhone() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val c = join(carol, a) // bob does not know of carol yet: his message must still be readable
+        bob.groups.leave(b)
+
+        carol.groups.refresh(c)
+        assertEquals(setOf(b.memberId), c.left)
+        assertEquals("bob could still read", 3, c.members.size)
+        assertEquals(setOf(b.memberId), carol.restart().second.left)
+        val reads = server.reads.size
+        carol.groups.refresh(c)
+        assertEquals("read once", reads, server.reads.size)
+
+        val before = a.epoch
+        alice.groups.refresh(a)
+        assertEquals(listOf("alice", "carol"), a.members.map { it.account })
+        assertEquals(before + 1, a.epoch)
+        assertTrue("bob's access is gone", server.shares.none { it.with == "bob" })
+        assertTrue(departures().isEmpty())
+        carol.groups.refresh(c)
+        assertEquals(listOf("alice", "carol"), c.members.map { it.account })
+        assertTrue(c.left.isEmpty())
+        assertArrayEquals(a.keys[a.epoch], c.keys[c.epoch])
+        alice.groups.refresh(a)
+        assertEquals("only once", before + 1, a.epoch)
+
+        // Invited again, bob is someone new.
+        alice.groups.invite(a, "bob")
+        val again = bob.groups.requestJoin(bob.groups.invitations(emptySet(), setOf(b.request)).single())
+        alice.groups.approve(a)
+        bob.groups.refresh(again)
+        carol.groups.refresh(c)
+        assertEquals(listOf("alice", "carol", "bob"), c.members.map { it.account })
+        assertNotEquals(b.memberId, again.memberId)
+    }
+
+    @Test fun nobodyCanSayThatSomeoneElseLeft() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val c = join(carol, a)
+        bob.groups.refresh(b)
+        fun say(what: String) = carol.groups.messages(c).encryptApplicationMessage(what.toByteArray())
+        val path = "${b.folder}/mls/${b.memberId}-l.bin"
+        for (forged in listOf(say("""{"left":"${b.memberId}"}"""), "x".toByteArray())) {
+            server.cloud("carol").put(path, forged)
+            alice.groups.refresh(a)
+            bob.groups.refresh(b)
+            assertEquals(3, a.members.size)
+            assertTrue(b.left.isEmpty())
+        }
+        // Another message of bob is not a departure either.
+        server.cloud("carol").put(path, bob.groups.messages(b).encryptApplicationMessage("here".toByteArray()))
+        alice.groups.refresh(a)
+        assertEquals(3, a.members.size)
+        // Nor does it hide the real one.
+        bob.groups.leave(b)
+        alice.groups.refresh(a)
+        assertEquals(listOf("alice", "carol"), a.members.map { it.account })
+    }
+
+    @Test fun invitedAgainBeforeTheCreatorSawTheDeparture() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        bob.groups.leave(b)
+        alice.groups.invite(a, "bob")
+        assertEquals(listOf("alice"), a.members.map { it.account })
+        alice.groups.refresh(a)
+        assertEquals(1, server.shares.size)
+        assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
+        assertTrue(a.outbox.isEmpty())
+    }
+
+    @Test fun anInvitationSentBeforeTheDepartureStays() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        alice.groups.invite(a, "bob")
+        bob.groups.leave(b)
+        alice.groups.refresh(a)
+        assertEquals(listOf("alice"), a.members.map { it.account })
+        assertEquals(1, server.shares.size)
+        assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
+    }
+
+    @Test fun oneOfTwoPhonesOfAnAccountLeaves() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        val second = Phone(server, "bob") { t++ }
+        val b2 = join(second, a)
+        bob.groups.refresh(b)
+        bob.groups.leave(b)
+        alice.groups.refresh(a)
+        second.groups.refresh(b2)
+        assertEquals(listOf(a.memberId, b2.memberId), b2.members.map { it.id })
+        assertEquals("the other phone keeps its access", listOf("bob"), server.shares.map { it.with })
+    }
+
+    @Test fun leavingWithoutANetworkFailsAndTheGroupStays() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        server.writesLeft = 0
+        assertThrows(IOException::class.java) { bob.groups.leave(b) }
+        server.writesLeft = Int.MAX_VALUE
+        bob.groups.refresh(b)
+        bob.groups.leave(b)
+        // The network fails in the middle of what the creator then does: it is finished later.
+        server.writesLeft = 2
+        assertThrows(IOException::class.java) { alice.groups.refresh(a) }
+        server.writesLeft = Int.MAX_VALUE
+        val (again, restored) = alice.restart()
+        again.groups.refresh(restored)
+        assertEquals(1, restored.members.size)
+        assertTrue(restored.outbox.isEmpty() && server.shares.isEmpty() && departures().isEmpty())
+    }
+
+    @Test fun aGroupThatIsGoneCanStillBeLeft() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        alice.groups.delete(a)
+        bob.groups.leave(b)
+    }
+
     @Test fun aChangedSafetyNumberIsTold() {
         val a = alice.groups.create("Family", "alice")
         val b = join(bob, a)

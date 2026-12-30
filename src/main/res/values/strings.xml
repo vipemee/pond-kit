@@ -68,4 +68,7 @@
     <string name="pond_animal_teal_toad">Teal toad</string>
     <string name="pond_animal_pink_tadpole">Pink tadpole</string>
     <string name="pond_animal_slate_tree_frog">Slate tree frog</string>
+    <string name="pond_left">has left the group</string>
+    <string name="pond_leave_member_text">This phone gets nothing more from the group, and the others see that you left. To come back you need a new invitation.</string>
+    <string name="pond_shared_with">Shared with this group</string>
 </resources>

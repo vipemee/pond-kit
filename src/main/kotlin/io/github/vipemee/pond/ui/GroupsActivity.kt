@@ -131,6 +131,7 @@ class GroupsActivity : AppCompatActivity() {
                 getString(R.string.pond_you).takeIf { m.id == g.memberId },
                 getString(R.string.pond_creator).takeIf { index == 0 },
                 getString(R.string.pond_verified).takeIf { m.id in g.verified },
+                getString(R.string.pond_left).takeIf { m.id in g.left },
             ).joinToString(", ")
             val exclude = if (!g.isCreator || m.id == g.memberId) null else button(getString(R.string.pond_exclude), outlined = true) {
                 val warning = getString(R.string.pond_exclude_text, m.account) + if (m.account == own) "\n\n" + getString(R.string.pond_exclude_own) else ""
@@ -153,7 +154,7 @@ class GroupsActivity : AppCompatActivity() {
         page.button(getString(R.string.pond_verify), outlined = true) { verify(g) }
         val leave = getString(if (g.isCreator) R.string.pond_delete_group else R.string.pond_leave_group)
         page.button(leave, outlined = true) {
-            confirm(getString(R.string.pond_leave_text), leave) { run({ leave(g.id) }) }
+            confirm(getString(if (g.isCreator) R.string.pond_leave_text else R.string.pond_leave_member_text), leave) { run({ leave(g.id) }) }
         }
     }
 
