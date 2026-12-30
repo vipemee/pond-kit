@@ -5,6 +5,7 @@ import android.text.InputType
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import io.github.vipemee.pond.GroupState
 import io.github.vipemee.pond.GroupView
 import io.github.vipemee.pond.Invitation
 import io.github.vipemee.pond.Pond
@@ -47,29 +48,35 @@ class GroupsActivity : AppCompatActivity() {
     private fun failed(e: Throwable) =
         toast(if (e is UnknownAccount) getString(R.string.pond_unknown_account) else getString(R.string.pond_error, reason(e)))
 
-    /** Syncs, then looks for invitations; [done] once both ended. */
+    /** Syncs and looks for invitations, which do not wait for the sync: it may be long. [done] once both ended. */
     private fun refresh(done: () -> Unit = {}) {
         if (pond.account == null) return done()
-        pond.sync { error ->
-            error?.let { toast(getString(R.string.pond_sync_failed, reason(it))) }
-            if (pond.account == null) return@sync done()
-            pond.run({ invitations() }) { r ->
+        var left = 2
+        fun ended() {
+            if (--left == 0) done()
+        }
+        pond.run({ invitations() }, soon = true) { r ->
+            if (pond.account != null) {
                 r.onSuccess {
                     invitations = it
                     checked = true
                 }.onFailure { failed(it) }
                 render()
-                done()
             }
+            ended()
+        }
+        pond.sync { error ->
+            error?.let { toast(getString(R.string.pond_sync_failed, reason(it))) }
+            ended()
         }
     }
 
-    /** One server operation with its result; buttons are ignored while it runs. */
-    private fun <T> run(work: Pond.Session.() -> T, done: (T) -> Unit = {}) {
+    /** One server operation with its result; the other buttons only say so while it runs. [soon]: see [Pond.run]. */
+    private fun <T> run(work: Pond.Session.() -> T, soon: Boolean = false, done: (T) -> Unit = {}) {
+        toast(getString(R.string.pond_working))
         if (busy) return
         busy = true
-        toast(getString(R.string.pond_working))
-        pond.run(work) { r ->
+        pond.run(work, soon) { r ->
             busy = false
             r.onSuccess(done).onFailure { failed(it) }
             refresh()
@@ -96,20 +103,21 @@ class GroupsActivity : AppCompatActivity() {
         }
         page.heading(getString(R.string.pond_groups_heading))
         if (!pond.ready) page.note(getString(R.string.pond_identifying))
-        if (invitations.isNotEmpty()) {
+        val waiting = invitations.filter { i -> pond.views.none { it.id == i.groupId } }
+        if (waiting.isNotEmpty()) {
             page.heading(getString(R.string.pond_invitations))
-            for (i in invitations) {
+            for (i in waiting) {
                 val join = button(getString(R.string.pond_join)) {
-                    run({ join(i) }) { invitations = invitations - i }
+                    run({ join(i) }, soon = true) { invitations = invitations - i }
                 }
                 page.add(card(getString(R.string.pond_invitation_from, i.inviter), end = join))
             }
         }
-        if (checked && invitations.isEmpty()) page.note(getString(R.string.pond_no_invitation))
+        if (checked && waiting.isEmpty()) page.note(getString(R.string.pond_no_invitation))
         for (g in pond.views) group(g)
         page.button(getString(R.string.pond_create_group)) {
             ask(getString(R.string.pond_create_group), getString(R.string.pond_group_name)) { name ->
-                if (name.isNotBlank()) run({ create(name) })
+                if (name.isNotBlank()) run({ create(name) }, soon = true)
             }
         }
         page.button(getString(R.string.pond_sync_now), outlined = true) { refresh() }
@@ -139,15 +147,26 @@ class GroupsActivity : AppCompatActivity() {
             }
             page.add(card(m.account, tags, animal(index), exclude))
         }
-        g.invited.forEach { page.note(getString(R.string.pond_invited_waiting, it)) }
+        for (account in g.invited) {
+            val mine = account == pond.account?.login
+            pending(g, account, if (mine) getString(R.string.pond_invited_own, appName) else getString(R.string.pond_invited_waiting))
+        }
+        for ((typed, refused) in g.asked) {
+            pending(
+                g, typed,
+                when (refused) {
+                    "" -> getString(R.string.pond_invite_sending)
+                    GroupState.UNKNOWN -> getString(R.string.pond_unknown_account)
+                    else -> getString(R.string.pond_invite_failed, refused)
+                },
+            )
+        }
         if (g.unsent) page.note(getString(R.string.pond_unsent))
         pond.host.groupRows(this, g).forEach { page.add(it) }
         if (g.isCreator) {
             page.button(getString(R.string.pond_invite)) {
                 ask(getString(R.string.pond_invite), getString(R.string.pond_invite_account), type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS) { who ->
-                    if (who.isNotBlank()) run({ invite(g.id, who) }) { mine ->
-                        toast(getString(if (mine) R.string.pond_invited_own else R.string.pond_invited, appName))
-                    }
+                    pond.invite(g.id, who) { r -> r.onFailure { failed(it) } } // the group's card tells the rest
                 }
             }
         }
@@ -157,6 +176,10 @@ class GroupsActivity : AppCompatActivity() {
             confirm(getString(if (g.isCreator) R.string.pond_leave_text else R.string.pond_leave_member_text), leave) { run({ leave(g.id) }) }
         }
     }
+
+    /** Someone invited, who is not a member yet. */
+    private fun pending(g: GroupView, account: String, says: String) =
+        page.add(card(account, says, end = button(getString(R.string.pond_cancel), outlined = true) { run({ uninvite(g.id, account) }, soon = true) }))
 
     private fun verify(g: GroupView) {
         run({ safetyNumbers(g.id) to checkCode(g.id) }) { (numbers, code) ->

@@ -13,6 +13,8 @@ import java.util.concurrent.Executors
  */
 class Pond(val host: PondHost) {
     private val io = Executors.newSingleThreadExecutor()
+    /** For what must not wait for the end of a long exchange of the app: see [run]. */
+    private val aside = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile var account: LoginFlow.Account? = host.storage.loadAccount()
@@ -164,7 +166,7 @@ class Pond(val host: PondHost) {
 
     private fun view(s: GroupState) = GroupView(
         s.groupId, s.name, s.folder, s.joined, s.isCreator, s.memberId, s.members,
-        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left,
+        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left, LinkedHashMap(s.asked),
     )
 
     private fun publish() = synchronized(lock) { views = groups.values.map { view(it) } }
@@ -212,9 +214,32 @@ class Pond(val host: PondHost) {
         if (groupId in groups) extras[groupId] = data
     }
 
-    /** Runs a server operation in the background, one at a time; [done] gets the result on the main thread. */
-    fun <T> run(work: Session.() -> T, done: (Result<T>) -> Unit = {}) {
-        io.execute {
+    /**
+     * Invites [who] as soon as possible: kept with the group, so that it is sent at a later round when the
+     * network or the app stops now. [GroupView.asked], then [GroupView.invited], tell what became of it.
+     */
+    fun invite(groupId: String, who: String, done: (Result<Unit>) -> Unit = {}) {
+        val typed = who.trim()
+        if (typed.isEmpty()) return
+        synchronized(lock) {
+            val s = groups[groupId]?.takeIf { it.isCreator } ?: return
+            s.asked[typed] = ""
+            runCatching { save() }.onFailure { host.failed("group", it) }
+        }
+        publish()
+        changed()
+        run({ sendInvitations(groupId) }, soon = true, done)
+    }
+
+    /**
+     * Runs a server operation in the background, one at a time; [done] gets the result on the main thread.
+     * [soon]: beside a round that is under way, which may be long. Only for [Session.create],
+     * [Session.invitations], [Session.join], [Session.invite], [Session.sendInvitations] and [Session.uninvite].
+     */
+    fun <T> run(work: Session.() -> T, done: (Result<T>) -> Unit = {}) = run(work, false, done)
+
+    fun <T> run(work: Session.() -> T, soon: Boolean, done: (Result<T>) -> Unit = {}) {
+        (if (soon) aside else io).execute {
             val result = runCatching {
                 identify()
                 Session(service()).work()
@@ -258,6 +283,12 @@ class Pond(val host: PondHost) {
         /** True when [who] is this very account: the invitation is then for another phone of its owner. */
         fun invite(id: String, who: String): Boolean = service.invite(state(id), who)
 
+        /** Sends the invitations of [Pond.invite]. */
+        fun sendInvitations(id: String) = service.sendAsked(state(id))
+
+        /** Takes back an invitation that was not accepted, or not even sent. */
+        fun uninvite(id: String, account: String) = service.uninvite(state(id), account)
+
         fun exclude(id: String, memberId: String) = service.remove(state(id), memberId)
 
         /** Leaves the group or gives the request up; for the creator, deletes the group for everyone. */
@@ -296,7 +327,10 @@ class Pond(val host: PondHost) {
             val before = s.members.map { it.id }
             try {
                 service.refresh(s)
-                if (s.isCreator) service.approve(s)
+                if (s.isCreator) {
+                    service.approve(s)
+                    service.sendAsked(s)
+                }
             } finally {
                 if (!wasJoined && s.joined) tell(s) { host.joined(it) }
                 else if (before.isNotEmpty() && s.members.any { it.id !in before }) tell(s) { host.memberAdmitted(it) }

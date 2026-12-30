@@ -38,7 +38,7 @@
     <string name="pond_login_blocked">Blocked: %1$s</string>
     <string name="pond_login_failed">Sign-in was not approved.</string>
     <string name="pond_no_invitation">No invitation received.</string>
-    <string name="pond_invited_waiting">%1$s: invited, has not accepted yet.</string>
+    <string name="pond_invited_waiting">Invited, waiting for their answer</string>
     <string name="pond_cancel">Cancel</string>
     <string name="pond_ok">OK</string>
     <string name="pond_sign_in_why">Only needed for groups.</string>
@@ -46,7 +46,6 @@
     <string name="pond_sign_out_text">Your groups stay on this phone, encrypted and paused: they come back when you sign in again to the same account on this phone. To leave a group for good, leave it before signing out.</string>
     <string name="pond_leave_text">This phone gets nothing more from the group.</string>
     <string name="pond_not_revoked">Signed out, but the server did not confirm that the app password is revoked. Revoke it in Murena’s security settings.</string>
-    <string name="pond_invited">Invitation sent. They accept it in %1$s, under Account and groups.</string>
     <string name="pond_invited_own">This is your own account. On your other phone, open %1$s, then Account and groups, and accept the invitation.</string>
     <string name="pond_exclude_own">This phone uses your own account: also revoke its app password in Murena’s security settings.</string>
     <string name="pond_unsent">A change of the members is not sent yet. It is tried again at each sync.</string>
@@ -71,4 +70,6 @@
     <string name="pond_left">has left the group</string>
     <string name="pond_leave_member_text">This phone gets nothing more from the group, and the others see that you left. To come back you need a new invitation.</string>
     <string name="pond_shared_with">Shared with this group</string>
+    <string name="pond_invite_sending">Sending the invitation. Without a network, it leaves at the next sync.</string>
+    <string name="pond_invite_failed">The server refused the invitation: %1$s</string>
 </resources>

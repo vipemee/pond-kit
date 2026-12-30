@@ -417,8 +417,8 @@ class GroupsTest {
         val b = join(bob, a)
         bob.groups.leave(b)
         alice.groups.invite(a, "bob")
-        assertEquals(listOf("alice"), a.members.map { it.account })
         alice.groups.refresh(a)
+        assertEquals(listOf("alice"), a.members.map { it.account })
         assertEquals(1, server.shares.size)
         assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
         assertTrue(a.outbox.isEmpty())
@@ -433,6 +433,25 @@ class GroupsTest {
         assertEquals(listOf("alice"), a.members.map { it.account })
         assertEquals(1, server.shares.size)
         assertEquals(1, bob.groups.invitations(emptySet(), setOf(b.request)).size)
+    }
+
+    @Test fun anInvitationIsTakenBack() {
+        val a = alice.groups.create("Family", "alice")
+        alice.groups.invite(a, "carol")
+        val used = carol.groups.requestJoin(carol.groups.invitations(emptySet()).single())
+        alice.groups.uninvite(a, "carol")
+        assertTrue(server.shares.isEmpty() && a.invites.isEmpty() && a.outbox.isEmpty())
+        assertTrue("too late", alice.groups.approve(a).isEmpty())
+        assertThrows(GroupGone::class.java) { carol.groups.refresh(used) }
+
+        // A second phone of a member's account is no longer awaited; the first keeps its access.
+        val b = join(bob, a)
+        alice.groups.invite(a, "bob")
+        alice.groups.uninvite(a, "bob")
+        assertEquals(1, server.shares.size)
+        bob.groups.refresh(b)
+        alice.groups.remove(a, b.memberId)
+        assertTrue("and loses it when excluded", server.shares.isEmpty())
     }
 
     @Test fun oneOfTwoPhonesOfAnAccountLeaves() {

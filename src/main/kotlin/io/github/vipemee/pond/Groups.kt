@@ -42,6 +42,8 @@ class GroupState(
     var confirmed: Map<String, String> = emptyMap(),
     /** Members who said they left, until the creator's phone has taken their access away. */
     var left: Set<String> = emptySet(),
+    /** Creator only: who is still to be invited, as typed, to why it could not be done ("" while it is to be tried). */
+    val asked: MutableMap<String, String> = LinkedHashMap(),
 ) {
     /** [shareId] is [OWN_ACCOUNT] for the creator's other phone, which needs no share. */
     class Invite(val secret: String, val shareId: Long, var memberId: String? = null)
@@ -72,7 +74,7 @@ class GroupState(
             .put("applied", JSONArray(applied.sorted()))
             .put("request", request).put("stamp", stamp)
             .put("numbers", JSONObject(numbers as Map<*, *>)).put("confirmed", JSONObject(confirmed as Map<*, *>))
-            .put("left", JSONArray(left.sorted()))
+            .put("left", JSONArray(left.sorted())).put("asked", JSONObject(asked as Map<*, *>))
             .put("outbox", JSONArray().also { a ->
                 outbox.forEach { a.put(JSONObject().put("path", it.path).put("data", it.data?.let { d -> b64.encodeToString(d) }).put("share", it.share)) }
             })
@@ -80,6 +82,9 @@ class GroupState(
 
     companion object {
         const val OWN_ACCOUNT = -1L
+
+        /** In [asked]: no account on the server matches. */
+        const val UNKNOWN = "unknown"
 
         /** Also reads what FrogTick 0.1.0-beta1 to beta6 wrote: everything added since is optional. */
         fun fromJson(o: JSONObject): GroupState {
@@ -107,6 +112,7 @@ class GroupState(
                 o.optJSONObject(name)?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } }.orEmpty()
             s.numbers = map("numbers")
             s.confirmed = map("confirmed")
+            s.asked.putAll(map("asked"))
             s.left = o.optJSONArray("left")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } }.orEmpty()
             val out = o.optJSONArray("outbox") ?: JSONArray()
             (0 until out.length()).map { out.getJSONObject(it) }.forEach {
@@ -136,8 +142,9 @@ class GroupGone(message: String) : IOException(message)
  * app's own [folders]. Next to the
  * groups, `<root>/invites/<groupId>.txt` invites the other phones of the creator's own account.
  *
- * Calls block: use a background thread, one call at a time. Only [messages] may be used from any
- * thread meanwhile. Every state change happens under [lock], which is never held during a network
+ * Calls block: use a background thread, one call at a time. Only [messages], and what a long exchange of
+ * the app must not hold up ([create], [invite], [sendAsked], [uninvite], [invitations], [requestJoin], one of
+ * these at a time), may be used from another thread meanwhile. Every state change happens under [lock], which is never held during a network
  * exchange; [save] is then called and must write the state at once.
  */
 class Groups(
@@ -156,6 +163,9 @@ class Groups(
 ) {
     private val engines = HashMap<String, MlsKmpEngine>()
     private var changing = false
+
+    /** Held while invitations and the outbox are sent, by one thread at a time: before [lock], never after it. */
+    private val sending = Any()
 
     /** Only under [lock]. */
     private fun engine(s: GroupState): MlsKmpEngine = engines.getOrPut(s.groupId) {
@@ -229,10 +239,10 @@ class Groups(
     }
 
     /** Does what is left in the outbox, in order. After a failure the rest waits for the next time. */
-    private fun flush(s: GroupState) {
+    private fun flush(s: GroupState): Unit = synchronized(sending) {
         if (!s.saved) store(s) // nothing leaves before it is on disk
-        while (s.outbox.isNotEmpty()) {
-            val step = s.outbox.first()
+        while (true) {
+            val step = synchronized(lock) { s.outbox.firstOrNull() } ?: break
             when {
                 step.share != 0L -> cloud.unshare(step.share)
                 step.data != null -> cloud.put(step.path, step.data)
@@ -251,10 +261,10 @@ class Groups(
      * Creator: shares the folder with [account]; the invitation travels as the note of that share. For
      * this very account (a second phone) it is a file in the account's own folder: true is then returned.
      */
-    fun invite(s: GroupState, account: String): Boolean {
+    fun invite(s: GroupState, account: String): Boolean = synchronized(sending) {
         require(s.isCreator)
         require(account.isNotBlank())
-        refresh(s) // a share still to be revoked, or a departure, must not get in the way of the new one
+        flush(s) // a share still to be revoked must not get in the way of the new one
         val typed = account.trim()
         val names = listOfNotNull(login, cloud.userId()).filter { it.isNotEmpty() }
         fun mine(name: String) = names.any { it.equals(name, ignoreCase = true) }
@@ -277,7 +287,50 @@ class Groups(
             store(s)
         }
         PondLog.log("groups", "invite: sent")
-        return own
+        own
+    }
+
+    /** Creator: sends the invitations of [GroupState.asked]. What the server refuses is noted there; without a network, it is thrown. */
+    fun sendAsked(s: GroupState) = synchronized(sending) {
+        for (typed in synchronized(lock) { s.asked.filterValues { it.isEmpty() }.keys.toList() }) {
+            val refused = try {
+                invite(s, typed)
+                null
+            } catch (x: UnknownAccount) {
+                GroupState.UNKNOWN
+            } catch (x: Cloud.Refused) {
+                PondLog.log("groups", "invite: refused, ${x.message}")
+                x.detail.ifEmpty { x.message!! }
+            } catch (x: Cloud.Denied) {
+                PondLog.log("groups", "invite: refused, ${x.message}")
+                x.message!!
+            }
+            synchronized(lock) {
+                if (refused == null) s.asked.remove(typed) else if (typed in s.asked) s.asked[typed] = refused
+                store(s)
+            }
+        }
+    }
+
+    /** Creator: takes back an invitation that was not accepted yet. */
+    fun uninvite(s: GroupState, account: String) = synchronized(sending) {
+        synchronized(lock) {
+            s.asked.remove(account)
+            val invite = s.invites[account]?.takeIf { it.memberId == null }
+            val phone = s.members.firstOrNull { it.account == account && it.id != s.memberId }
+            when {
+                invite == null -> Unit
+                // Another phone of that account is in the group through this very share: only the secret goes.
+                invite.shareId != GroupState.OWN_ACCOUNT && phone != null ->
+                    s.invites[account] = GroupState.Invite(JoinAuth.newSecret(), invite.shareId, phone.id)
+                else -> {
+                    s.invites.remove(account)
+                    s.outbox += if (invite.shareId == GroupState.OWN_ACCOUNT) GroupState.Step(ownInvite(s.groupId)) else GroupState.Step("", share = invite.shareId)
+                }
+            }
+            store(s)
+        }
+        flush(s)
     }
 
     /** Invitations waiting for this account; groups in [known], and those that became a request in [used], are left out. */
@@ -333,9 +386,10 @@ class Groups(
         flush(s)
         val waiting = cloud.list("${s.folder}/keypackages").map { it.name }.toSet()
         val admitted = ArrayList<String>()
-        val pending = s.invites.values.count { it.memberId == null }
+        val invites = synchronized(lock) { s.invites.toList() }
+        val pending = invites.count { it.second.memberId == null }
         if (pending > 0) PondLog.log("state", "approval: $pending invited and not yet joined, ${waiting.size} join requests in the folder")
-        for ((account, invite) in s.invites.toList()) {
+        for ((account, invite) in invites) {
             val name = requestName(invite.secret)
             if (invite.memberId != null || "$name.bin" !in waiting) continue
             val path = "${s.folder}/keypackages/$name.bin"
@@ -346,6 +400,7 @@ class Groups(
             }
             val done = attempt("join request") {
                 change(s) { e ->
+                    check(s.invites[account] === invite) { "invitation taken back" }
                     val before = e.memberIds().toSet()
                     val result = e.addMember(keyPackage)
                     val memberId = e.memberIds().single { it !in before }

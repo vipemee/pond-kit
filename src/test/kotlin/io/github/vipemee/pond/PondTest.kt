@@ -765,11 +765,82 @@ class PondTest {
         tap(root, "Invite a Murena account")
         views(dialog().window!!.decorView).filterIsInstance<EditText>().single().setText("bob")
         accept()
-        waitFor("invited") { "bob: invited, has not accepted yet." in texts(root) }
+        waitFor("invited") { "Invited, waiting for their answer" in texts(root) && "bob" in texts(root) }
         val bob = phone("bob")
         bob.now { join(invitations().single()) }
         tap(root, "Sync now")
         waitFor("member") { "Exclude" in texts(root) }
+    }
+
+    /** Sending a shared folder may take minutes. */
+    @Test fun anInvitationDoesNotWaitForALongExchange() {
+        val alice = app.pond.also { it.signedIn(account("alice")) }
+        val bob = phone("bob")
+        val busy = bob.now { create("Bob's own") }
+        val id = alice.now { create("Family") }
+        val end = CountDownLatch(1)
+        val begun = CountDownLatch(2)
+        val long = object : SyncWork {
+            override fun exchange(session: Pond.Session, group: GroupState) {
+                begun.countDown()
+                end.await()
+            }
+        }
+        for (p in listOf(alice, bob)) {
+            p.test.work = long
+            p.sync()
+        }
+        waitFor("exchanges") { begun.count == 0L }
+        try {
+            alice.invite(id, " bob ")
+            assertEquals("shown at once", setOf("bob"), alice.views.single().run { asked.keys + invited })
+            waitFor("sent") { alice.views.single().invited == listOf("bob") && alice.views.single().asked.isEmpty() }
+            val found = ArrayList<Invitation>()
+            bob.run({ invitations() }, soon = true) { found.addAll(it.getOrThrow()) }
+            waitFor("received") { found.size == 1 }
+            var joined = false
+            bob.run({ join(found.single()) }, soon = true) { joined = it.isSuccess }
+            waitFor("asked to join") { joined }
+        } finally {
+            end.countDown()
+        }
+        assertNull(alice.syncNow())
+        assertNull(bob.syncNow())
+        assertEquals(setOf(busy, id), bob.views.filter { it.joined }.map { it.id }.toSet())
+        assertEquals(2, alice.views.single().members.size)
+    }
+
+    @Test fun anInvitationWithoutANetworkIsSentLater() {
+        val alice = app.pond.also { it.signedIn(account("alice")) }
+        val id = alice.now { create("Family") }
+        server.writesLeft = 0
+        var failed: Throwable? = null
+        alice.invite(id, "bob") { failed = it.exceptionOrNull() }
+        waitFor("failure") { failed != null }
+        assertEquals(mapOf("bob" to ""), alice.views.single().asked)
+        server.writesLeft = Int.MAX_VALUE
+        val again = Pond(alice.test.restarted())
+        assertEquals("the app was stopped meanwhile", mapOf("bob" to ""), again.views.single().asked)
+        assertNull(again.syncNow())
+        assertEquals(listOf("bob"), again.views.single().invited)
+        assertEquals(1, server.shares.size)
+        assertNull(again.syncNow())
+        assertEquals("only once", 1, server.shares.size)
+    }
+
+    @Test fun anUnknownAccountIsShownUntilItIsTakenAway() {
+        app.pond.signedIn(account("alice"))
+        val id = app.pond.now { create("Family") }
+        val root = screen()
+        app.pond.invite(id, "nobody")
+        val says = "No Murena account matches"
+        waitFor("said") { texts(root).any { it.startsWith(says) } }
+        assertNull(app.pond.syncNow())
+        assertEquals(mapOf("nobody" to GroupState.UNKNOWN), app.pond.views.single().asked)
+        waitFor("idle") { "No invitation received." in texts(root) }
+        tap(root, "Cancel")
+        waitFor("gone") { texts(root).none { it.startsWith(says) } }
+        assertTrue(app.pond.views.single().asked.isEmpty())
     }
 
     @Test fun comparedNumbersAreMarkedAndAChangeIsTold() {

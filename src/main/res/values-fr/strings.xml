@@ -38,7 +38,7 @@
     <string name="pond_login_blocked">Bloqué : %1$s</string>
     <string name="pond_login_failed">La connexion n’a pas été approuvée.</string>
     <string name="pond_no_invitation">Aucune invitation reçue.</string>
-    <string name="pond_invited_waiting">%1$s : invité(e), n’a pas encore accepté.</string>
+    <string name="pond_invited_waiting">Invitation envoyée, en attente de réponse</string>
     <string name="pond_cancel">Annuler</string>
     <string name="pond_ok">OK</string>
     <string name="pond_sign_in_why">Nécessaire uniquement pour les groupes.</string>
@@ -46,7 +46,6 @@
     <string name="pond_sign_out_text">Vos groupes restent sur ce téléphone, chiffrés et en pause : ils reviennent quand vous vous reconnectez au même compte sur ce téléphone. Pour quitter un groupe définitivement, quittez-le avant de vous déconnecter.</string>
     <string name="pond_leave_text">Ce téléphone ne recevra plus rien du groupe.</string>
     <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>
-    <string name="pond_invited">Invitation envoyée. La personne l’accepte dans %1$s, sous Compte et groupes.</string>
     <string name="pond_invited_own">C’est votre propre compte. Sur votre autre téléphone, ouvrez %1$s, puis Compte et groupes, et acceptez l’invitation.</string>
     <string name="pond_exclude_own">Ce téléphone utilise votre propre compte : révoquez aussi son mot de passe d’application dans les réglages de sécurité Murena.</string>
     <string name="pond_unsent">Un changement des membres n’est pas encore envoyé. Nouvel essai à chaque synchronisation.</string>
@@ -71,4 +70,6 @@
     <string name="pond_left">a quitté le groupe</string>
     <string name="pond_leave_member_text">Ce téléphone ne recevra plus rien du groupe, et les autres verront que vous l’avez quitté. Pour revenir, il faut une nouvelle invitation.</string>
     <string name="pond_shared_with">Partagé avec ce groupe</string>
+    <string name="pond_invite_sending">Envoi de l’invitation. Sans réseau, elle partira à la prochaine synchronisation.</string>
+    <string name="pond_invite_failed">Le serveur a refusé l’invitation : %1$s</string>
 </resources>

@@ -95,6 +95,8 @@ class GroupView(
     val unsent: Boolean,
     /** Member ids of those who said they left; they stay in [members] until the creator's phone has seen it. */
     val left: Set<String> = emptySet(),
+    /** Invitations not sent yet: see [GroupState.asked]. */
+    val asked: Map<String, String> = emptyMap(),
 )
 
 /** Implemented by the Application of each app. */
