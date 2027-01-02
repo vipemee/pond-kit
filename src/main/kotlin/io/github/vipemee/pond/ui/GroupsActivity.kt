@@ -180,6 +180,13 @@ class GroupsActivity : AppCompatActivity() {
                 }
             }
         }
+        if (g.isCreator) {
+            page.button(getString(R.string.pond_rename_group), outlined = true) {
+                ask(getString(R.string.pond_rename_group), getString(R.string.pond_group_name), g.name) { name ->
+                    if (name.isNotBlank() && name.trim() != g.name) run({ rename(g.id, name) }, soon = true)
+                }
+            }
+        }
         page.button(getString(R.string.pond_verify), outlined = true) { verify(g) }
         val leave = getString(if (g.isCreator) R.string.pond_delete_group else R.string.pond_leave_group)
         page.button(leave, outlined = true) {

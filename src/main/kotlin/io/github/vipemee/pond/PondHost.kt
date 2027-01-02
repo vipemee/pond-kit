@@ -101,7 +101,7 @@ class GroupView(
     /** Member ids whose safety number the user confirmed, and those whose number changed since. */
     val verified: Set<String>,
     val changed: Set<String>,
-    /** A change of the members still has to be sent. */
+    /** A change of the members or of the name still has to be sent. */
     val unsent: Boolean,
     /** Member ids of those who said they left; they stay in [members] until the creator's phone has seen it. */
     val left: Set<String> = emptySet(),

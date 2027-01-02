@@ -253,7 +253,7 @@ class Pond(val host: PondHost) {
 
     /**
      * Runs a server operation in the background, one at a time; [done] gets the result on the main thread.
-     * [soon]: beside a round that is under way, which may be long. Only for [Session.create],
+     * [soon]: beside a round that is under way, which may be long. Only for [Session.create], [Session.rename],
      * [Session.invitations], [Session.join], [Session.invite], [Session.sendInvitations] and [Session.uninvite].
      */
     fun <T> run(work: Session.() -> T, done: (Result<T>) -> Unit = {}) = run(work, false, done)
@@ -285,6 +285,9 @@ class Pond(val host: PondHost) {
 
         /** Returns the group's id. */
         fun create(name: String): String = service.create(name, account!!.login).groupId
+
+        /** Creator only: the new name reaches the members at their next sync. */
+        fun rename(id: String, name: String) = service.rename(state(id), name)
 
         fun invitations(): List<Invitation> {
             val (known, before) = synchronized(lock) { groups.keys.toSet() to used.toSet() }

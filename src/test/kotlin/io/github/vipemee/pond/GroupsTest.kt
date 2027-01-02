@@ -76,6 +76,41 @@ class GroupsTest {
         assertFalse(server.files.values.any { String(it, Charsets.ISO_8859_1).contains("Family") })
     }
 
+    @Test fun theCreatorRenamesTheGroupForEveryone() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        alice.groups.rename(a, "Draft")
+        alice.groups.rename(a, " Holidays ")
+        bob.groups.refresh(b)
+        assertEquals(listOf("Holidays", "Holidays"), listOf(a.name, b.name))
+        assertEquals(listOf("alice", "bob"), b.members.map { it.account })
+        assertEquals("no new key for a name", a.epoch, b.epoch)
+        assertFalse(server.files.values.any { String(it, Charsets.ISO_8859_1).contains("Holidays") })
+        // Someone who comes in later gets it too, and it stays for the one who was there.
+        val c = join(carol, a)
+        bob.groups.refresh(b)
+        assertEquals(listOf("Holidays", "Holidays"), listOf(b.name, c.name))
+        assertThrows(IllegalArgumentException::class.java) { alice.groups.rename(a, " ") }
+        assertThrows(IllegalArgumentException::class.java) { bob.groups.rename(b, "Mine") }
+        assertEquals("Holidays", b.name)
+    }
+
+    @Test fun aNameGivenWithoutANetworkIsSentLater() {
+        val a = alice.groups.create("Family", "alice")
+        val b = join(bob, a)
+        server.writesLeft = 0
+        assertThrows(IOException::class.java) { alice.groups.rename(a, "Holidays") }
+        bob.groups.refresh(b)
+        assertEquals("Family", b.name)
+        val (again, restored) = alice.restart()
+        assertEquals("Holidays", restored.name)
+        server.writesLeft = Int.MAX_VALUE
+        again.groups.refresh(restored)
+        assertTrue(restored.outbox.isEmpty())
+        bob.groups.refresh(b)
+        assertEquals("Holidays", b.name)
+    }
+
     @Test fun anEarlierMemberFollowsALaterJoin() {
         val a = alice.groups.create("Family", "alice")
         val b = join(bob, a)
