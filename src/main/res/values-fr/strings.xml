@@ -14,9 +14,14 @@
     <string name="pond_invitation_from">Invitation de %1$s</string>
     <string name="pond_join">Rejoindre</string>
     <string name="pond_joining">Connexion au groupe en cours…</string>
-    <string name="pond_joining_explain">Vous avez accepté l’invitation : personne n’a rien à valider. Le contenu arrive tout seul dès que le téléphone du créateur du groupe est allumé et connecté.</string>
+    <string name="pond_joining_explain">Vous avez accepté l’invitation : personne n’a rien à valider. Le contenu arrive tout seul dès que le téléphone qui vous a invité est allumé et connecté.</string>
     <string name="pond_you">vous</string>
     <string name="pond_creator">créateur</string>
+    <string name="pond_admin">admin</string>
+    <string name="pond_make_admin">Nommer admin</string>
+    <string name="pond_make_admin_text">Nommer %1$s admin ? Cette personne pourra inviter, renommer le groupe et exclure les membres qui ne sont pas admins. Vous seul nommez les admins et pouvez supprimer le groupe.\n\nMettez d’abord l’application à jour sur tous les téléphones du groupe : un téléphone resté sur une ancienne version ne reçoit plus rien du groupe jusqu’à sa mise à jour.</string>
+    <string name="pond_remove_admin">Retirer le rôle d’admin</string>
+    <string name="pond_remove_admin_text">%1$s reste dans le groupe, mais ne le gère plus. Ses invitations encore en attente sont annulées.</string>
     <string name="pond_invite">Inviter un compte Murena</string>
     <string name="pond_invite_account">Son adresse Murena, exacte</string>
     <string name="pond_unknown_account">Aucun compte Murena ne correspond exactement. Vérifiez l’adresse.</string>

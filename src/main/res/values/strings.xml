@@ -14,9 +14,14 @@
     <string name="pond_invitation_from">Invitation from %1$s</string>
     <string name="pond_join">Join</string>
     <string name="pond_joining">Joining the group…</string>
-    <string name="pond_joining_explain">You accepted the invitation: nobody has anything to approve. The content comes by itself as soon as the phone of the group’s creator is on and connected.</string>
+    <string name="pond_joining_explain">You accepted the invitation: nobody has anything to approve. The content comes by itself as soon as the phone that invited you is on and connected.</string>
     <string name="pond_you">you</string>
     <string name="pond_creator">creator</string>
+    <string name="pond_admin">admin</string>
+    <string name="pond_make_admin">Make admin</string>
+    <string name="pond_make_admin_text">Make %1$s an admin? They can invite, rename the group, and exclude members who are not admins. Only you name admins and can delete the group.\n\nFirst update the app on every phone of the group: one with an older version gets nothing new from the group until it is updated.</string>
+    <string name="pond_remove_admin">Remove as admin</string>
+    <string name="pond_remove_admin_text">%1$s stays in the group, but no longer manages it. Their invitations still waiting are cancelled.</string>
     <string name="pond_invite">Invite a Murena account</string>
     <string name="pond_invite_account">Their Murena address, exactly</string>
     <string name="pond_unknown_account">No Murena account matches exactly. Check the address.</string>

@@ -62,14 +62,21 @@ interface Cloud {
     /** Shares one of the app's own folders with exactly that account. Returns the share id. */
     fun share(path: String, account: String, note: String): Long
     fun unshare(shareId: Long)
+    /** Everyone one of the account's own group folders is shared with, also by those who received it. */
+    fun given(path: String): List<Given> = throw UnsupportedOperationException()
+    /** Whether the recipient of this share may share the folder with others in turn. */
+    fun allowSharing(shareId: Long, allowed: Boolean): Unit = throw UnsupportedOperationException()
     /** Folders of this app shared with this account by others. Other shares are never returned. */
     fun received(): List<Received>
 
     /** [modified] is the server's date of last change, in milliseconds since 1970; 0 when it does not tell. */
     class Entry(val name: String, val tag: String, val isFolder: Boolean, val modified: Long = 0)
 
-    /** [path] is the owner's path, [mount] where it appears here, [owner] as reported by the server, [id] of the share. */
-    class Received(val path: String, val mount: String, val owner: String, val note: String, val id: Long = 0)
+    /** [path] is the owner's path, [mount] where it appears here, [owner] who shared it, as reported by the server, [id] of the share; [holder] has the files. */
+    class Received(val path: String, val mount: String, val owner: String, val note: String, val id: Long = 0, val holder: String = owner)
+
+    /** A share of an own folder, [with] an account that may share it in turn or not. */
+    class Given(val id: Long, val with: String, val canShare: Boolean)
 
     class NotFound(message: String) : IOException(message)
     class Denied(message: String) : IOException(message)
@@ -132,7 +139,7 @@ class Confinement(
     private fun own(path: String): List<String>? =
         path.trim('/').split('/').takeIf { folderName(path) && !it.first().equals(root, ignoreCase = true) }
 
-    /** Only a group's folder can be shared: never the root itself, nor anything else the app keeps in it. */
+    /** Only a group's folder can be shared, own or received (then once it was moved there): never the root itself, nor anything else the app keeps in it. */
     fun checkShare(path: String) {
         val segs = segments(path)
         if (segs.size != 2 || segs.first() != root || groupIdOf(segs[1]) != segs[1]) refuse(path)

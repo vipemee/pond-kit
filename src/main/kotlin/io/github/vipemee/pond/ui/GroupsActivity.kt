@@ -148,14 +148,23 @@ class GroupsActivity : AppCompatActivity() {
             val tags = listOfNotNull(
                 getString(R.string.pond_you).takeIf { m.id == g.memberId },
                 getString(R.string.pond_creator).takeIf { index == 0 },
+                getString(R.string.pond_admin).takeIf { m.id in g.admins },
                 getString(R.string.pond_verified).takeIf { m.id in g.verified },
                 getString(R.string.pond_left).takeIf { m.id in g.left },
             ).joinToString(", ")
-            val exclude = if (!g.isCreator || m.id == g.memberId) null else button(getString(R.string.pond_exclude), outlined = true) {
+            val exclude = if (!g.mayExclude(m.id)) null else button(getString(R.string.pond_exclude), outlined = true) {
                 val warning = getString(R.string.pond_exclude_text, m.account) + if (m.account == own) "\n\n" + getString(R.string.pond_exclude_own) else ""
                 confirm(warning, getString(R.string.pond_exclude)) { run({ exclude(g.id, m.id) }) }
             }
             page.add(card(m.account, tags, animal(index), exclude))
+            if (g.isCreator && m.id != g.memberId && m.id !in g.left) {
+                val admin = m.id !in g.admins
+                val does = getString(if (admin) R.string.pond_make_admin else R.string.pond_remove_admin)
+                page.button(does, outlined = true) {
+                    val text = getString(if (admin) R.string.pond_make_admin_text else R.string.pond_remove_admin_text, m.account)
+                    confirm(text, does) { run({ setAdmin(g.id, m.id, admin) }) }
+                }
+            }
         }
         for (account in g.invited) {
             val mine = account == pond.account?.login
@@ -173,14 +182,14 @@ class GroupsActivity : AppCompatActivity() {
         }
         if (g.unsent) page.note(getString(R.string.pond_unsent))
         pond.host.groupRows(this, g).forEach { page.add(it) }
-        if (g.isCreator) {
+        if (g.manages) {
             page.button(getString(R.string.pond_invite)) {
                 ask(getString(R.string.pond_invite), getString(R.string.pond_invite_account), type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS) { who ->
                     pond.invite(g.id, who) { r -> r.onFailure { failed(it) } } // the group's card tells the rest
                 }
             }
         }
-        if (g.isCreator) {
+        if (g.manages) {
             page.button(getString(R.string.pond_rename_group), outlined = true) {
                 ask(getString(R.string.pond_rename_group), getString(R.string.pond_group_name), g.name) { name ->
                     if (name.isNotBlank() && name.trim() != g.name) run({ rename(g.id, name) }, soon = true)

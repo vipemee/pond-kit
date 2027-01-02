@@ -55,7 +55,7 @@ abstract class PondHost {
     open fun joined(group: GroupView) {}
     /** Someone else came in, who can only read what is encrypted from now on. */
     open fun memberAdmitted(group: GroupView) {}
-    /** [left]: the user left or deleted it. Else its creator deleted it, or excluded this phone. */
+    /** [left]: the user left or deleted it. Else its creator deleted it, or this phone was excluded. */
     open fun groupGone(group: GroupView, left: Boolean) {}
 
     /** What the app adds to each round of [Pond.sync]. */
@@ -103,13 +103,20 @@ class GroupView(
     val changed: Set<String>,
     /** A change of the members or of the name still has to be sent. */
     val unsent: Boolean,
-    /** Member ids of those who said they left; they stay in [members] until the creator's phone has seen it. */
+    /** Member ids of those who said they left; they stay in [members] until the phone of the creator or an admin has seen it. */
     val left: Set<String> = emptySet(),
     /** Invitations not sent yet: see [GroupState.asked]. */
     val asked: Map<String, String> = emptyMap(),
     /** One of [GroupColors], on this phone only: the other members may see another one. */
     val color: Int = 0,
-)
+    /** Member ids of the admins the creator named. */
+    val admins: Set<String> = emptySet(),
+    /** This phone invites, excludes and renames: the creator's, or an admin's. */
+    val manages: Boolean = isCreator,
+) {
+    /** See [GroupState.mayExclude]. */
+    fun mayExclude(id: String) = id != memberId && id != members.firstOrNull()?.id && (isCreator || manages && id !in admins)
+}
 
 /** Implemented by the Application of each app. */
 interface PondOwner {

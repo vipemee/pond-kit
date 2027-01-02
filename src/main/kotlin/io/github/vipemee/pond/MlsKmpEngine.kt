@@ -137,9 +137,30 @@ class MlsKmpEngine(
         val leafIndex = g.members().firstOrNull { g.memberIdentityHex(it.first) == memberId }?.first
             ?: throw IllegalArgumentException("Unknown member: $memberId")
         g.proposeRemove(leafIndex)
+        // In the same commit: nobody may come back under an id that is still listed.
+        admins()?.let { if (memberId in it) proposeAdmins(g, it - memberId) }
         val commit = g.commit().framedCommitBytes
         persist()
         return commit
+    }
+
+    /** Member ids of the admins the creator named; null when there never was any. */
+    @Synchronized
+    fun admins(): Set<String>? = group?.let { AdminOnlyMembershipPolicy.admins(it.extensions) }
+
+    /** Creator: the commit that makes [ids] the admins. */
+    @Synchronized
+    fun setAdmins(ids: Set<String>): ByteArray {
+        val g = group ?: throw IllegalStateException("No group")
+        proposeAdmins(g, ids)
+        val commit = g.commit().framedCommitBytes
+        persist()
+        return commit
+    }
+
+    private fun proposeAdmins(g: MlsGroup, ids: Set<String>) {
+        val others = g.extensions.filter { it.extensionType != AdminOnlyMembershipPolicy.ADMINS_EXTENSION }
+        g.proposeGroupContextExtensions(others + AdminOnlyMembershipPolicy.extension(ids))
     }
 
     @Synchronized

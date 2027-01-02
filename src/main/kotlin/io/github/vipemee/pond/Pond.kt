@@ -173,7 +173,8 @@ class Pond(val host: PondHost) {
 
     private fun view(s: GroupState) = GroupView(
         s.groupId, s.name, s.folder, s.joined, s.isCreator, s.memberId, s.members,
-        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty(), s.left, LinkedHashMap(s.asked), s.color,
+        s.invites.filter { it.value.memberId == null }.keys.toList(), s.verified, s.changed, s.outbox.isNotEmpty() || s.trial != null || s.configDue, s.left, LinkedHashMap(s.asked), s.color,
+        s.admins.orEmpty(), s.manages,
     )
 
     private fun publish() = synchronized(lock) {
@@ -242,7 +243,7 @@ class Pond(val host: PondHost) {
         val typed = who.trim()
         if (typed.isEmpty()) return
         synchronized(lock) {
-            val s = groups[groupId]?.takeIf { it.isCreator } ?: return
+            val s = groups[groupId]?.takeIf { it.manages } ?: return
             s.asked[typed] = ""
             runCatching { save() }.onFailure { host.failed("group", it) }
         }
@@ -286,7 +287,7 @@ class Pond(val host: PondHost) {
         /** Returns the group's id. */
         fun create(name: String): String = service.create(name, account!!.login).groupId
 
-        /** Creator only: the new name reaches the members at their next sync. */
+        /** Creator or admin: the new name reaches the members at their next sync. */
         fun rename(id: String, name: String) = service.rename(state(id), name)
 
         fun invitations(): List<Invitation> {
@@ -314,6 +315,9 @@ class Pond(val host: PondHost) {
 
         fun exclude(id: String, memberId: String) = service.remove(state(id), memberId)
 
+        /** Creator only: an admin invites, renames the group, and excludes those who are not admins. */
+        fun setAdmin(id: String, memberId: String, admin: Boolean) = service.setAdmin(state(id), memberId, admin)
+
         /** Leaves the group or gives the request up; for the creator, deletes the group for everyone. */
         fun leave(id: String) {
             val s = state(id)
@@ -326,7 +330,7 @@ class Pond(val host: PondHost) {
         /** The user compared the [shown] numbers. */
         fun confirm(id: String, shown: Map<String, String>) = service.confirm(state(id), shown)
 
-        /** Admits (creator), follows key changes, sends what is waiting. Gives the last failure: the other groups are done. */
+        /** Admits (creator, admin), follows key changes, sends what is waiting. Gives the last failure: the other groups are done. */
         internal fun refreshAll(each: (GroupState) -> Unit): Throwable? {
             var failure: Throwable? = null
             for (s in synchronized(lock) { groups.values.toList() }) {
@@ -351,11 +355,11 @@ class Pond(val host: PondHost) {
             for (s in synchronized(lock) { groups.values.filter { expects(it) } }) {
                 val members = s.members.map { it.id }
                 try {
-                    if (s.isCreator || !s.joined) refresh(s)
+                    if (s.manages || !s.joined) refresh(s)
                 } catch (e: GroupGone) {
                     news = true // the sync tells it
                 }
-                if (s.joined && !s.isCreator || s.members.map { it.id } != members) news = true
+                if (s.joined && !s.isCreator && !awaits(s) || s.members.map { it.id } != members) news = true
             }
             return news
         }
@@ -366,7 +370,7 @@ class Pond(val host: PondHost) {
             val folder = s.folder
             try {
                 service.refresh(s)
-                if (s.isCreator) {
+                if (s.manages) {
                     service.approve(s)
                     service.sendAsked(s)
                 }
@@ -405,10 +409,12 @@ class Pond(val host: PondHost) {
      * send again what it could not read before. Not for ever: after that the app's own syncs do it.
      */
     private fun expects(s: GroupState): Boolean = when {
-        !s.joined -> age(s) < EXPECT_MS
-        s.isCreator -> s.invites.values.any { it.memberId == null } && age(s) < EXPECT_MS
-        else -> age(s) < SETTLE_MS
+        !s.joined || awaits(s) -> age(s) < EXPECT_MS
+        else -> !s.isCreator && age(s) < SETTLE_MS
     }
+
+    /** This phone invited someone, and is to let them in. */
+    private fun awaits(s: GroupState) = s.manages && s.invites.values.any { it.memberId == null }
 
     private var checking = false
     private var failing = false
