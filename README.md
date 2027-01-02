@@ -27,6 +27,8 @@ screens. AGPLv3.
   again. Another account neither sees nor uses them. Only leaving or deleting a group gives it up (or removing
   the app and its data).
 
+- The creator can rename a group, on the screen of every app (`Session.rename`). The name is in the group's encrypted
+  config: the members get it at their next sync, whatever their version.
 - Each group has a colour on this phone (`GroupView.color`, `groupMark`), given when it is made or joined and changed
   on the screen when the app sets `PondHost.groupColors`. It is never sent: another member may see another one.
 - An app may also keep files of its own in the account, outside any group (`PondHost.syncsWithoutGroup`,

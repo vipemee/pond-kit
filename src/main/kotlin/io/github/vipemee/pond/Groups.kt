@@ -155,7 +155,7 @@ class GroupGone(message: String) : IOException(message)
  * groups, `<root>/invites/<groupId>.txt` invites the other phones of the creator's own account.
  *
  * Calls block: use a background thread, one call at a time. Only [messages], and what a long exchange of
- * the app must not hold up ([create], [invite], [sendAsked], [uninvite], [invitations], [requestJoin], one of
+ * the app must not hold up ([create], [rename], [invite], [sendAsked], [uninvite], [invitations], [requestJoin], one of
  * these at a time), may be used from another thread meanwhile. Every state change happens under [lock], which is never held during a network
  * exchange; [save] is then called and must write the state at once.
  */
@@ -681,6 +681,28 @@ class Groups(
         memberFiles(memberId).forEach { s.outbox += GroupState.Step("${s.folder}/$it") }
         s.outbox += GroupState.Step("${s.folder}/mls/${stamp(s)}-c.bin", commit)
         s.outbox += GroupState.Step("${s.folder}/config.bin", config(s, e))
+    }
+
+    /**
+     * Creator: gives the group another name. The members read it with the config, as its first one. Recorded at
+     * once: what the network prevents now is done at the next [refresh].
+     */
+    fun rename(s: GroupState, name: String) {
+        require(s.isCreator)
+        val to = name.trim()
+        require(to.isNotEmpty())
+        if (to == s.name) return
+        change(s) { e ->
+            val before = s.name
+            s.name = to
+            try {
+                s.outbox += GroupState.Step("${s.folder}/config.bin", config(s, e))
+            } catch (x: Exception) {
+                s.name = before
+                throw x
+            }
+        }
+        flush(s)
     }
 
     /** Creator only: the folder and everything in it, for everyone. */

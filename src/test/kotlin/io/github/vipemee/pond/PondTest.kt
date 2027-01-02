@@ -832,6 +832,33 @@ class PondTest {
         bob.now { join(invitations().single()) }
         tap(root, "Sync now")
         waitFor("member") { "Exclude" in texts(root) }
+        // Renamed by its creator, whose name for it is there to be changed.
+        assertNull(bob.syncNow())
+        assertEquals("Family", bob.views.single().name)
+        tap(root, "Rename group")
+        val field = views(dialog().window!!.decorView).filterIsInstance<EditText>().single()
+        assertEquals("Family", field.text.toString())
+        field.setText("Holidays")
+        accept()
+        waitFor("renamed") { "Holidays" in texts(root) && "Family" !in texts(root) }
+        waitFor("sent") { app.pond.views.single().let { it.name == "Holidays" && !it.unsent } }
+        assertNull(bob.syncNow())
+        assertEquals("Holidays", bob.views.single().name)
+    }
+
+    /** Only the creator writes the name: the others are not offered what would fail. */
+    @Test fun aMemberIsNotOfferedToRename() {
+        val alice = phone("alice")
+        val id = alice.now { create("Family") }
+        alice.now { invite(id, "bob") }
+        app.pond.signedIn(account("bob"))
+        app.pond.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        assertNull(app.pond.syncNow())
+        val root = screen()
+        assertTrue("Family" in texts(root))
+        assertTrue("Leave group" in texts(root))
+        assertFalse("Rename group" in texts(root))
     }
 
     private val scheduler get() = app.getSystemService(android.app.job.JobScheduler::class.java)

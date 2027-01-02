@@ -26,6 +26,7 @@
     <string name="pond_exclude">Exclure</string>
     <string name="pond_exclude_text">Exclure %1$s ? La personne garde ce qu’elle a déjà reçu, mais ne recevra plus rien.</string>
     <string name="pond_leave_group">Quitter le groupe</string>
+    <string name="pond_rename_group">Renommer le groupe</string>
     <string name="pond_delete_group">Supprimer le groupe</string>
     <string name="pond_sync_now">Synchroniser</string>
     <string name="pond_pull_signed_out">Rien à mettre à jour : vous n’êtes pas connecté à Murena.</string>
@@ -49,7 +50,7 @@
     <string name="pond_not_revoked">Déconnecté, mais le serveur n’a pas confirmé la révocation du mot de passe d’application. Révoquez-le dans les réglages de sécurité Murena.</string>
     <string name="pond_invited_own">C’est votre propre compte. Sur votre autre téléphone, ouvrez %1$s, puis Compte et groupes, et acceptez l’invitation.</string>
     <string name="pond_exclude_own">Ce téléphone utilise votre propre compte : révoquez aussi son mot de passe d’application dans les réglages de sécurité Murena.</string>
-    <string name="pond_unsent">Un changement des membres n’est pas encore envoyé. Nouvel essai à chaque synchronisation.</string>
+    <string name="pond_unsent">Un changement du groupe n’est pas encore envoyé. Nouvel essai à chaque synchronisation.</string>
     <string name="pond_verified">vérifié</string>
     <string name="pond_number_changed">Numéro de sécurité changé : %1$s. Comparez-le de nouveau avant de faire confiance à ce membre.</string>
     <string name="pond_numbers_match">Les nombres sont identiques</string>
