@@ -861,6 +861,59 @@ class PondTest {
         assertFalse("Rename group" in texts(root))
     }
 
+    private fun members(root: View) = texts(root).filter { it.startsWith("you") || it in setOf("creator", "admin") }
+
+    @Test fun theCreatorNamesAnAdminOnTheScreen() {
+        val (_, bob, id) = together()
+        val root = screen()
+        waitFor("idle") { "Make admin" in texts(root) && "No invitation received." in texts(root) }
+        assertEquals("only for the other member", 1, texts(root).count { it == "Make admin" })
+        tap(root, "Make admin")
+        assertTrue(texts(dialog().window!!.decorView).any { "update the app on every phone" in it })
+        accept()
+        waitFor("named") { "admin" in members(root) && "Remove as admin" in texts(root) }
+        assertNull(bob.syncNow())
+        assertTrue(bob.views.single().manages)
+        // The admin lets someone in while the creator does nothing.
+        val carol = phone("carol")
+        bob.now { invite(id, "carol") }
+        carol.now { join(invitations().single()) }
+        assertNull(bob.syncNow())
+        assertNull(carol.syncNow())
+        assertEquals(listOf("alice", "bob", "carol"), carol.views.single().members.map { it.account })
+        waitFor("idle again") { "No invitation received." in texts(root) }
+        tap(root, "Remove as admin")
+        accept()
+        waitFor("a member again") { "admin" !in members(root) && texts(root).count { it == "Make admin" } == 2 }
+        assertNull(bob.syncNow())
+        assertFalse(bob.views.single().manages)
+    }
+
+    @Test fun anAdminIsOfferedWhatTheyMayDo() {
+        val alice = phone("alice")
+        val id = alice.now { create("Family") }
+        alice.now { invite(id, "carol") }
+        val carol = phone("carol").also { it.now { join(invitations().single()) } }
+        assertNull(alice.syncNow())
+        alice.now { invite(id, "bob") }
+        app.pond.signedIn(account("bob"))
+        app.pond.now { join(invitations().single()) }
+        assertNull(alice.syncNow())
+        alice.now { setAdmin(id, alice.views.single().members.single { it.account == "bob" }.id, true) }
+        assertNull(app.pond.syncNow())
+        val root = screen()
+        assertTrue(texts(root).containsAll(listOf("you, admin", "creator", "Invite a Murena account", "Rename group", "Leave group")))
+        assertEquals("carol, not the creator", 1, texts(root).count { it == "Exclude" })
+        assertFalse("Make admin" in texts(root) || "Delete group" in texts(root))
+        waitFor("idle") { "No invitation received." in texts(root) }
+        tap(root, "Exclude")
+        accept()
+        waitFor("excluded") { "carol" !in texts(root) }
+        assertEquals(1, app.pond.views.size)
+        carol.syncNow()
+        assertTrue(carol.views.isEmpty())
+    }
+
     private val scheduler get() = app.getSystemService(android.app.job.JobScheduler::class.java)
     private val nextCheck get() = scheduler.getPendingJob(JoinJob.ID)?.minLatencyMillis
 

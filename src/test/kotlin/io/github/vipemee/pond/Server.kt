@@ -10,7 +10,8 @@ class Server {
     val folders = HashSet<String>()
     val tags = HashMap<String, Int>()
     var version = 0
-    class Share(val id: Long, val owner: String, val path: String, val with: String, val note: String) {
+    class Share(val id: Long, val owner: String, val path: String, val with: String, val note: String, val by: String = owner) {
+        var canShare = false
         /** Where the recipient has it: at the top of their files, until they move it. */
         var mount = path.substringAfterLast('/')
     }
@@ -19,6 +20,10 @@ class Server {
     /** How many more changes get through before the network fails. */
     var writesLeft = Int.MAX_VALUE
     var movesRefused = false
+    /** Taking back the share of someone also takes back what they shared in turn. */
+    var resharesGoToo = false
+    /** The next [Cloud.putIf] is done, but its answer does not arrive. */
+    var answerLost = false
     var moves = 0
     /** Every file downloaded. */
     val reads = ArrayList<String>()
@@ -53,6 +58,16 @@ class Server {
             files[p] = data
             tags[p] = ++version
         }
+        override fun putIf(path: String, data: ByteArray, tag: String?): String = locked {
+            val p = real(path)
+            if (writesLeft > 0 && (if (tag == null) p in files else tags[p]?.toString() != tag)) throw Cloud.Changed()
+            put(path, data)
+            if (answerLost) {
+                answerLost = false
+                throw IOException("no answer")
+            }
+            version.toString()
+        }
         /** Only a received folder, as a whole. */
         override fun move(from: String, to: String) = locked {
             write()
@@ -80,18 +95,32 @@ class Server {
         override fun share(path: String, account: String, note: String): Long = locked {
             write()
             val id = (++version).toLong()
-            shares.add(Share(id, user, path, account, note))
+            val (owner, own) = real(path).split(':', limit = 2)
+            if (owner != user && shares.none { it.with == user && it.owner == owner && it.path == own && it.canShare }) throw Cloud.Denied(path)
+            if (shares.any { it.owner == owner && it.path == own && it.with == account }) throw Cloud.Refused("share", "already shared")
+            shares.add(Share(id, owner, own, account, note, user))
             id
+        }
+        override fun given(path: String) = locked {
+            shares.filter { it.owner == user && it.path == path }.map { Cloud.Given(it.id, it.with, it.canShare) }
+        }
+        override fun allowSharing(shareId: Long, allowed: Boolean) = locked {
+            write()
+            shares.single { it.id == shareId && it.owner == user }.canShare = allowed
         }
         override fun unshare(shareId: Long) = locked {
             write()
-            shares.removeAll { it.id == shareId }
+            val share = shares.firstOrNull { it.id == shareId } ?: return@locked
+            if (user !in listOf(share.by, share.owner, share.with)) throw Cloud.Denied("share")
+            shares.remove(share)
+            // Some versions of the server do this.
+            if (resharesGoToo) shares.removeAll { it.by == share.with && it.owner == share.owner && it.path == share.path }
             Unit
         }
         override fun received() = locked {
             shares.filter { it.with == user }
                 // As Nextcloud does: the recipient is told where the folder sits in their own files.
-                .map { Cloud.Received("/${it.mount}", it.mount, it.owner, it.note, it.id) }
+                .map { Cloud.Received("/${it.mount}", it.mount, it.by, it.note, it.id, it.owner) }
         }
     }
 

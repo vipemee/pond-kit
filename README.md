@@ -6,7 +6,7 @@ screens. AGPLv3.
 - MLS encryption, safety numbers, authenticated join requests, a Nextcloud client confined to the
   app's folders (plus any other folder the app declares, read-only or not: `PondHost.otherFolders`),
   group management (`Groups`).
-- Someone who accepts an invitation has nothing to wait for but the creator's phone, which passes on the keys by itself:
+- Someone who accepts an invitation has nothing to wait for but the phone that invited them, which passes on the keys by itself:
   no approval. While someone is expected, both phones look for each other often, also with the app closed
   (`PondHost.context`, a platform job), then sync at once (`PondHost.syncAll`). The keys never pass through the server.
 - The folder of a group is in the app's folder for every member: the server puts a received folder at the top of
@@ -27,8 +27,19 @@ screens. AGPLv3.
   again. Another account neither sees nor uses them. Only leaving or deleting a group gives it up (or removing
   the app and its data).
 
-- The creator can rename a group, on the screen of every app (`Session.rename`). The name is in the group's encrypted
+- The creator or an admin can rename a group, on the screen of every app (`Session.rename`). The name is in the group's encrypted
   config: the members get it at their next sync, whatever their version.
+- The creator can name admins, as many as wanted (`Session.setAdmin`), who invite, rename the group and exclude the members
+  who are not admins. Only the creator names admins and deletes the group. The list is in the MLS group context, and
+  every member checks each change against it.
+  - From the first admin on, a change of the members only counts once the server took it, so that two phones never split
+    the group; it needs a network then.
+  - The folder stays in the creator's account. An admin shares it in turn, which the server must allow. Someone an admin
+    excludes gets no new key from that moment; if the creator had invited them, their access to the folder ends when the
+    creator's phone syncs next.
+  - An admin whose group folder was moved by hand out of the app's folder cannot invite.
+  - **Every phone of the group needs 0.9.0 or later first.** An older one gets nothing new until it is updated, then
+    catches up.
 - Each group has a colour on this phone (`GroupView.color`, `groupMark`), given when it is made or joined and changed
   on the screen when the app sets `PondHost.groupColors`. It is never sent: another member may see another one.
 - An app may also keep files of its own in the account, outside any group (`PondHost.syncsWithoutGroup`,

@@ -253,6 +253,34 @@ class MurenaCloudTest {
         assertTrue(seen.isEmpty())
     }
 
+    @Test fun theSharesOfAGroupFolderAreListedAndChanged() {
+        val seen = ArrayList<String>()
+        val folder = "Pond/0123456789abcdef0123456789abcdef"
+        val id = folder.substringAfter('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path!!
+                if ("cloud/user" in path) return user
+                seen.add("${request.method} ${path.substringAfter("/v1/")} ${request.body.readUtf8()}".trim())
+                val share = { n: Int, more: String -> """{"id":"$n","share_type":0,"share_with":"bob$n",$more}""" }
+                val data = when {
+                    request.method == "PUT" -> "{}"
+                    "shared_with_me" in path -> "[" + share(1, """"item_type":"folder","path":"/$id","file_target":"/$id","uid_owner":"bob","uid_file_owner":"alice","note":"n"""") + "]"
+                    else -> "[" + share(1, """"permissions":31""") + "," + share(2, """"permissions":15""") + """,{"id":"3","share_type":3,"permissions":1}]"""
+                }
+                return MockResponse().setBody("""{"ocs":{"meta":{"status":"ok"},"data":$data}}""")
+            }
+        }
+        val cloud = cloud()
+        assertEquals(listOf("1 bob1 true", "2 bob2 false"), cloud.given(folder).map { "${it.id} ${it.with} ${it.canShare}" })
+        cloud.allowSharing(2, true)
+        cloud.allowSharing(1, false)
+        assertEquals(listOf("PUT shares/2?format=json permissions=31", "PUT shares/1?format=json permissions=15"), seen.drop(1))
+        assertTrue(seen[0], seen[0].startsWith("GET shares?format=json&path=") && seen[0].endsWith("&reshares=true"))
+        assertEquals("bob for alice", cloud.received().single().let { "${it.owner} for ${it.holder}" })
+        assertThrows(SecurityException::class.java) { cloud.given("Documents") }
+    }
+
     @Test fun aFileIsOnlyReplacedInTheVersionThatWasRead() {
         val headers = ArrayList<String?>()
         var code = 204

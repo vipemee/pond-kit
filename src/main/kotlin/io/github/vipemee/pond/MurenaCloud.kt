@@ -215,7 +215,7 @@ class MurenaCloud(
             .add("path", "/" + path.trim('/'))
             .add("shareType", "0") // one account, never a public link
             .add("shareWith", account.trim())
-            .add("permissions", "15")
+            .add("permissions", MEMBER.toString())
             .add("note", note)
             .build()
         return ocs(request(sharing().build()).post(form), "share").getJSONObject("data").getLong("id")
@@ -226,6 +226,19 @@ class MurenaCloud(
         if (!resp.isSuccessful && resp.code != 404) fail("unshare", resp)
     }
 
+    override fun given(path: String): List<Cloud.Given> {
+        guard.checkShare(path)
+        val url = sharing().addQueryParameter("path", "/" + path.trim('/')).addQueryParameter("reshares", "true").build()
+        val data = ocs(request(url).get(), "shares").getJSONArray("data")
+        return (0 until data.length()).map { data.getJSONObject(it) }.filter { it.optInt("share_type") == 0 }
+            .map { Cloud.Given(it.getLong("id"), it.getString("share_with"), it.optInt("permissions") and MAY_SHARE != 0) }
+    }
+
+    override fun allowSharing(shareId: Long, allowed: Boolean) {
+        val form = FormBody.Builder().add("permissions", (if (allowed) MEMBER or MAY_SHARE else MEMBER).toString()).build()
+        ocs(request(sharing("/$shareId").build()).put(form), "share")
+    }
+
     override fun received(): List<Cloud.Received> {
         val data = ocs(request(sharing().addQueryParameter("shared_with_me", "true").build()).get(), "shares")
             .getJSONArray("data")
@@ -233,7 +246,10 @@ class MurenaCloud(
         val found = (0 until data.length()).map { data.getJSONObject(it) }
             .filter { it.optInt("share_type") == 0 && it.optString("item_type", "folder") == "folder" }
             .filter { guard.isGroupFolder(it.optString("path")) && guard.isGroupFolder(it.optString("file_target")) }
-            .map { Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), it.optString("uid_owner"), it.optString("note"), it.optLong("id")) }
+            .map {
+                val sharer = it.optString("uid_owner")
+                Cloud.Received(it.getString("path"), it.getString("file_target").trim('/'), sharer, it.optString("note"), it.optLong("id"), it.optString("uid_file_owner").ifEmpty { sharer })
+            }
         PondLog.log("state", "shares received: ${data.length()} in all, ${found.size} look like group folders")
         return found
     }
@@ -246,6 +262,10 @@ class MurenaCloud(
     }
 
     companion object {
+        /** Permissions of a share: read, change, create and delete; then sharing in turn. */
+        private const val MEMBER = 15
+        private const val MAY_SHARE = 16
+
         private val ROUTINE = setOf("GET", "PROPFIND")
 
         private const val OWNER =
